@@ -36,6 +36,12 @@ const router = createRouter({
           meta: { title: 'Agent管理', menuCode: 'ai:agent' },
         },
         {
+          path: 'compliance/scanner',
+          name: 'compliance-scanner',
+          component: () => import('@/views/compliance/scanner/index.vue'),
+          meta: { title: '合规扫描发动机测试台' },
+        },
+        {
           path: 'ai/knowledge-bases',
           name: 'knowledge-bases',
           component: () => import('@/views/ai/knowledge-base/index.vue'),

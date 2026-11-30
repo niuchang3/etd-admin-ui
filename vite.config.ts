@@ -56,6 +56,12 @@ export default defineConfig(({mode}) => {
             changeOrigin: true,
             // 转发前移除公共代理前缀，避免后端路径重复。
             rewrite: (path) => path.replace(new RegExp('^' + env.VITE_AI_SERVER_BASE_API), '')
+        },
+        [env.VITE_COMPLIANCE_SERVER_BASE_API]:{
+            // 真实合规扫描发动机后端服务地址。
+            target: env.VITE_COMPLIANCE_SERVER_PROXY_TARGET,
+            changeOrigin: true,
+            rewrite: (path) => path.replace(new RegExp('^' + env.VITE_COMPLIANCE_SERVER_BASE_API), '')
         }
       }
     }
