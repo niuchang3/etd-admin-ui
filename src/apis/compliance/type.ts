@@ -21,6 +21,23 @@ export interface ScanRequestDTO {
   hasDsaTraderVerified: boolean
   targetsChildrenUnder13: boolean
   skipDomainProbe: boolean
+  permissions?: string[]
+  debuggable?: boolean
+  usesCleartextTraffic?: boolean
+  allowBackup?: boolean
+  nativeAbis?: string[]
+  hasNativeSoLibs?: boolean
+  atsAllowsArbitraryLoads?: boolean
+  backgroundModes?: string[]
+  querySchemes?: string[]
+  hasSubscriptionModel?: boolean
+  hasRestorePurchasesVerified?: boolean
+  metaLduEnabled?: boolean
+  iosBuildSdkVersion?: string
+  declaredRequiredReasonApis?: string[]
+  privacyPolicyUrl?: string
+  hasUgcOrAiContent?: boolean
+  hasContentModerationFlow?: boolean
 }
 
 export interface DetectedSdkVO {
@@ -40,7 +57,9 @@ export interface ComplianceFindingVO {
   seoSlug?: string
   pillar: string
   severity: 'BLOCKER' | 'WARNING' | 'INFO'
+  status?: 'FAILED' | 'PASSED'
   guidelineRef?: string
+  officialDocUrl?: string
   title: string
   summary: string
   remediationStepsMd?: string
@@ -58,6 +77,11 @@ export interface AppAdsTxtProbeVO {
   foundAdDomains: string[]
   missingAdDomains: string[]
   errorMessage?: string
+  privacyPolicyUrl?: string
+  privacyPolicyHttps?: boolean
+  privacyPolicyReachable?: boolean
+  privacyPolicyHttpStatus?: number
+  privacyPolicyError?: string
 }
 
 export interface ArtifactsBundleVO {
@@ -81,6 +105,7 @@ export interface ScanReportVO {
   detectedSdks: DetectedSdkVO[]
   unknownDependencies: string[]
   findings: ComplianceFindingVO[]
+  passedChecks?: ComplianceFindingVO[]
   domainProbe?: AppAdsTxtProbeVO
   artifacts: ArtifactsBundleVO
 }
@@ -113,6 +138,7 @@ export interface RuleCatalogItem {
   platform: string
   severity: string
   guidelineRef?: string
+  officialDocUrl?: string
   evaluatorType: string
   targetMarkets: string[]
   freePreview: boolean
