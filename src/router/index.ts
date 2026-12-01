@@ -39,7 +39,37 @@ const router = createRouter({
           path: 'compliance/scanner',
           name: 'compliance-scanner',
           component: () => import('@/views/compliance/scanner/index.vue'),
-          meta: { title: '合规扫描发动机测试台' },
+          meta: { title: '合规体检扫描' },
+        },
+        {
+          path: 'compliance/catalog',
+          name: 'compliance-catalog',
+          component: () => import('@/views/compliance/catalog/index.vue'),
+          meta: { title: '检测项与场景目录' },
+        },
+        {
+          path: 'compliance/sdks',
+          name: 'compliance-sdks',
+          component: () => import('@/views/compliance/sdks/index.vue'),
+          meta: { title: 'SDK 指纹目录' },
+        },
+        {
+          path: 'compliance/history',
+          name: 'compliance-history',
+          component: () => import('@/views/compliance/history/index.vue'),
+          meta: { title: '扫描历史与趋势' },
+        },
+        {
+          path: 'compliance/unknown-sdks',
+          name: 'compliance-unknown-sdks',
+          component: () => import('@/views/compliance/unknown-sdks/index.vue'),
+          meta: { title: '未知 SDK 需求池' },
+        },
+        {
+          path: 'compliance/policy-sources',
+          name: 'compliance-policy-sources',
+          component: () => import('@/views/compliance/policy-sources/index.vue'),
+          meta: { title: '官方政策巡检' },
         },
         {
           path: 'ai/knowledge-bases',

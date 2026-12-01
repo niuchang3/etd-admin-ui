@@ -2,6 +2,7 @@ import request from '@/utils/Request'
 import type { ResultModel } from '@/apis/types'
 import type {
   AppAdsTxtProbeVO,
+  ComplianceCatalogVO,
   EngineStatusVO,
   PolicySourceCheckResultItem,
   PolicySourceItem,
@@ -45,6 +46,14 @@ export const reloadComplianceEngine = async () => {
 export const getComplianceSdks = async () => {
   return await request.get<ResultModel<SdkCatalogItem[]>>({
     url: `${COMPLIANCE_API}/sdks`,
+  })
+}
+
+export const getComplianceCatalog = async (platform = 'all', locale = 'zh') => {
+  return await request.get<ResultModel<ComplianceCatalogVO>>({
+    url: `${COMPLIANCE_API}/catalog`,
+    params: { platform },
+    headers: { 'Accept-Language': locale },
   })
 }
 

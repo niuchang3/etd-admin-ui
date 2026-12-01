@@ -19,11 +19,8 @@
       </div>
     </a-card>
 
-    <a-tabs v-model:activeKey="activeTab" class="main-tabs" @change="handleTabChange">
-      <!-- Tab 1: 极简拖包扫描 -->
-      <a-tab-pane key="scanner" tab="拖包体检">
-        <a-row :gutter="16">
-          <a-col :xs="24" :lg="9">
+    <a-row :gutter="16">
+      <a-col :xs="24" :lg="9">
             <a-card :bordered="false" title="1. 拖入安装包自动识别">
               <div class="upload-box">
                 <a-upload-dragger
@@ -70,12 +67,17 @@
                     <a-select-option value="US">美国 (US)</a-select-option>
                     <a-select-option value="EEA">欧盟 (EEA)</a-select-option>
                     <a-select-option value="UK">英国 (UK)</a-select-option>
-                    <a-select-option value="CN">中国大陆 (CN)</a-select-option>
+                    <a-select-option value="CH">瑞士 (CH)</a-select-option>
+                    <a-select-option value="CA">加拿大 (CA)</a-select-option>
+                    <a-select-option value="AU">澳大利亚 (AU)</a-select-option>
                     <a-select-option value="JP">日本 (JP)</a-select-option>
                     <a-select-option value="KR">韩国 (KR)</a-select-option>
                     <a-select-option value="BR">巴西 (BR)</a-select-option>
                     <a-select-option value="SG">新加坡 (SG)</a-select-option>
                     <a-select-option value="TH">泰国 (TH)</a-select-option>
+                    <a-select-option value="IN">印度 (IN)</a-select-option>
+                    <a-select-option value="SA">沙特阿拉伯 (SA)</a-select-option>
+                    <a-select-option value="AE">阿联酋 (AE)</a-select-option>
                     <a-select-option value="GLOBAL">全球发行</a-select-option>
                   </a-select>
                 </a-form-item>
@@ -118,20 +120,110 @@
                   <a-checkbox v-model:checked="form.checkDeepLinks" v-if="form.developerDomain">
                     同时探测官网 Universal Links / App Links 配置
                   </a-checkbox>
-                  <a-checkbox v-model:checked="form.hasChinaIcpFiling" v-if="form.targetMarkets.includes('CN')">
-                    已完成中国工信部 App ICP 备案
-                  </a-checkbox>
-                  <a-checkbox v-model:checked="form.isGameApp" v-if="form.targetMarkets.includes('CN')">
-                    属于游戏类应用（需查游戏版号）
-                  </a-checkbox>
-                  <a-checkbox v-model:checked="form.hasChinaGameIsbn" v-if="form.targetMarkets.includes('CN') && form.isGameApp">
-                    已取得国家新闻出版署游戏版号 (ISBN)
-                  </a-checkbox>
                   <a-checkbox v-model:checked="form.hasEaaAccessibilityChecked" v-if="form.targetMarkets.includes('EEA')">
                     已完成欧盟无障碍法案 (EAA) 自查
                   </a-checkbox>
-                  <a-checkbox v-model:checked="form.hasRegionalPrivacyCompliance" v-if="hasNonEuRegionalMarket">
-                    已完成目标地区本地隐私披露 (LGPD/APPI/PDPA/PIPA)
+                  <a-checkbox v-model:checked="form.hasBrLgpdCompliance" v-if="form.targetMarkets.includes('BR')">
+                    已完成巴西 LGPD 隐私披露
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasJpAppiCompliance" v-if="form.targetMarkets.includes('JP')">
+                    已完成日本 APPI 跨境传输披露
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasSeaPdpaCompliance" v-if="form.targetMarkets.includes('SG') || form.targetMarkets.includes('TH')">
+                    已完成东南亚 PDPA（新加坡/泰国）隐私披露
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasKrPipaCompliance" v-if="form.targetMarkets.includes('KR')">
+                    已完成韩国 PIPA 分项同意与披露
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasInDpdpCompliance" v-if="form.targetMarkets.includes('IN')">
+                    已完成印度 DPDP Act 隐私披露
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasSaPdplCompliance" v-if="form.targetMarkets.includes('SA')">
+                    已完成沙特阿拉伯 PDPL 隐私披露
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasAePdplCompliance" v-if="form.targetMarkets.includes('AE')">
+                    已完成阿联酋 UAE PDPL 隐私披露
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasCaPipedaCompliance" v-if="form.targetMarkets.includes('CA')">
+                    已完成加拿大 PIPEDA / 魁北克 Law 25 隐私披露
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasAuPrivacyActCompliance" v-if="form.targetMarkets.includes('AU')">
+                    已完成澳大利亚 Privacy Act / APP 隐私披露
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasChFadpCompliance" v-if="form.targetMarkets.includes('CH')">
+                    已完成瑞士 revFADP 隐私披露
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasPlayCsaeCompliance" v-if="form.platform === 'android' && form.hasUgcOrAiContent">
+                    已完成 Google Play 2025 CSAE 儿童安全标准声明
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasSubscriptionModel">
+                    采用自动续费订阅模式
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasRestorePurchasesVerified" v-if="form.hasSubscriptionModel">
+                    已核验“恢复购买”按钮与 EULA 链接
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasAssnV2Configured" v-if="form.platform === 'ios' && form.hasSubscriptionModel">
+                    已配置 App Store Server Notifications V2
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasDemoAccountReady" v-if="form.platform === 'ios' && form.supportsAccountCreation">
+                    已准备 Apple 审核专用演示账号（Guideline 2.1）
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.requiresLoginWithoutGuestMode" v-if="form.platform === 'ios' && form.supportsAccountCreation">
+                    非核心账号功能强制登录且无游客模式（5.1.1(v) 风险）
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.idfaCollectedAfterAtt" v-if="form.platform === 'ios' && form.hasMonetization">
+                    确认仅在用户同意 ATT 弹窗后才采集 IDFA
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.usPrivacySignalConfigured" v-if="form.targetMarkets.includes('US')">
+                    已配置美国多州隐私（GPP / CCPA）信号
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.metaLduEnabled" v-if="form.targetMarkets.includes('US')">
+                    已为美国区 Meta SDK 开启 LDU
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasWaMhmdaCompliance" v-if="form.targetMarkets.includes('US') && (form.verticalCategories || []).includes('HEALTH')">
+                    已完成美国华盛顿州 MHMDA 健康隐私披露
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasUkAadcCompliance" v-if="form.targetMarkets.includes('UK')">
+                    已完成英国 UK AADC 未成年人默认高隐私保护
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasAiDataSharingDisclosure" v-if="form.hasUgcOrAiContent">
+                    已履行 Apple 5.1.2(i) 第三方 AI 数据共享告知与同意
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasEuAiActCompliance" v-if="form.hasUgcOrAiContent && form.targetMarkets.includes('EEA')">
+                    已完成欧盟 AI Act 交互告知与合成内容标识
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.isNewPersonalPlayAccount" v-if="form.platform === 'android'">
+                    属于新注册 Google Play 个人开发者账号
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasProminentDisclosure" v-if="form.platform === 'android'">
+                    敏感权限已提供申请前显式披露（Prominent Disclosure）弹窗
+                  </a-checkbox>
+                  <a-checkbox
+                    v-model:checked="form.hasGoogleExternalBillingDeclared"
+                    v-if="form.platform === 'android' && form.businessGoodsType === 'DIGITAL_GOODS' && (form.targetMarkets.includes('EEA') || form.targetMarkets.includes('KR') || form.targetMarkets.includes('US'))"
+                  >
+                    已向 Google Play 报备外部支付（User Choice Billing / External Offers）
+                  </a-checkbox>
+                  <a-checkbox
+                    v-model:checked="form.hasSca3ds2Verified"
+                    v-if="form.targetMarkets.includes('EEA') || form.targetMarkets.includes('UK')"
+                  >
+                    欧盟/英国三方支付已开启原生强客户认证（SCA / EMV 3DS2）
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasMiniAppsOrDynamicCode">
+                    应用内嵌入 HTML5 小程序 / 小游戏
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasMiniAppComplianceReady" v-if="form.hasMiniAppsOrDynamicCode">
+                    已完成内嵌小程序年龄分级与 API 隔离
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasAgeRestrictedContent">
+                    含 18+ 年龄限制内容（约会/AI 伴侣/位置共享等）
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasAgeAssuranceReady" v-if="form.hasAgeRestrictedContent">
+                    已接入区域年龄验证（Age Assurance）
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasXDeveloperPolicyCompliance">
+                    如接入 X(Twitter) SDK，已确认遵守 X 开发者数据政策
                   </a-checkbox>
                 </div>
 
@@ -179,6 +271,7 @@
                       <a-checkbox v-model:checked="form.hasConsentModeV2Keys">Consent Mode v2</a-checkbox>
                       <a-checkbox v-model:checked="form.facebookAutoLogAppEventsEnabled">FB 自动上报</a-checkbox>
                       <a-checkbox v-model:checked="form.hasDsaTraderVerified">EU DSA 已核验</a-checkbox>
+                      <a-checkbox v-model:checked="form.skipDomainProbe">跳过在线域名探测</a-checkbox>
                     </a-space>
                   </a-form>
                 </a-collapse-panel>
@@ -187,8 +280,61 @@
           </a-col>
 
           <a-col :xs="24" :lg="15">
-            <a-card v-if="!report" :bordered="false" class="empty-card">
-              <a-empty description="拖入 .ipa / .apk / .aab 安装包，或点左侧「iOS 踩雷演示」立即查看体检报告" />
+            <a-card v-if="!report" :bordered="false" class="capability-overview-card">
+              <template #title>
+                <span>支持检测项全景概览（按平台与业务场景分类）</span>
+              </template>
+              <template #extra>
+                <a-radio-group
+                  v-model:value="overviewPlatform"
+                  size="small"
+                  button-style="solid"
+                  @change="handleOverviewPlatformChange"
+                >
+                  <a-radio-button value="ios">
+                    iOS / App Store ({{ overviewCatalog?.iosApplicableCount || 0 }})
+                  </a-radio-button>
+                  <a-radio-button value="android">
+                    Android / Play ({{ overviewCatalog?.androidApplicableCount || 0 }})
+                  </a-radio-button>
+                  <a-radio-button value="all">
+                    全部 ({{ overviewCatalog?.totalRuleCount || 0 }})
+                  </a-radio-button>
+                </a-radio-group>
+              </template>
+              <p class="overview-tip">
+                拖入左侧 <code>.ipa / .apk / .aab</code> 安装包或点「演示」立即开始体检；下方场景与检测项均由后端分类治理表动态下发（点击卡片可查看明细）：
+              </p>
+              <a-row :gutter="[12, 12]">
+                <a-col
+                  v-for="group in overviewCatalog?.categories || []"
+                  :key="group.categoryCode"
+                  :xs="24"
+                  :md="12"
+                >
+                  <div class="scenario-card" @click="jumpToRuleCatalog(overviewPlatform, group.categoryCode)">
+                    <div class="scenario-card-header">
+                      <span class="scenario-title">{{ group.name }}</span>
+                      <a-space size="small">
+                        <a-tag color="blue">{{ group.totalCount }} 项</a-tag>
+                        <a-tag v-if="group.blockerCount > 0" color="red">必拒 {{ group.blockerCount }}</a-tag>
+                      </a-space>
+                    </div>
+                    <p class="scenario-desc">{{ group.description }}</p>
+                    <div class="scenario-preview-list">
+                      <div v-for="item in group.rules.slice(0, 4)" :key="item.ruleCode" class="scenario-preview-item">
+                        <a-tag :color="item.severity === 'BLOCKER' ? 'red' : 'orange'" class="mini-tag">
+                          {{ item.severity === 'BLOCKER' ? '必拒' : '警告' }}
+                        </a-tag>
+                        <span class="preview-title">{{ item.title }}</span>
+                      </div>
+                      <div v-if="group.rules.length > 4" class="scenario-more">
+                        查看全部 {{ group.totalCount }} 项检测明细 →
+                      </div>
+                    </div>
+                  </div>
+                </a-col>
+              </a-row>
             </a-card>
 
             <template v-else>
@@ -227,12 +373,29 @@
                   <span>全量官方条款逐条体检单（共检测 {{ totalCheckedCount }} 项）</span>
                 </template>
                 <template #extra>
-                  <a-radio-group v-model:value="checkFilter" size="small" button-style="solid">
-                    <a-radio-button value="all">全部 ({{ totalCheckedCount }})</a-radio-button>
-                    <a-radio-button value="failed">风险项 ({{ report.findings.length }})</a-radio-button>
-                    <a-radio-button value="passed">已通过 ({{ (report.passedChecks || []).length }})</a-radio-button>
-                    <a-radio-button value="skipped">未检测 ({{ (report.skippedChecks || []).length }})</a-radio-button>
-                  </a-radio-group>
+                  <a-space wrap size="small">
+                    <a-input-search
+                      v-model:value="reportKeyword"
+                      placeholder="检索检测项/条款..."
+                      allow-clear
+                      size="small"
+                      style="width: 180px"
+                    />
+                    <a-select v-model:value="reportPillarFilter" size="small" style="width: 120px">
+                      <a-select-option value="all">全部场景</a-select-option>
+                      <a-select-option value="STORE_READINESS">商店审核</a-select-option>
+                      <a-select-option value="AD_SAFETY">广告防限流</a-select-option>
+                      <a-select-option value="PAYMENT">支付合规</a-select-option>
+                      <a-select-option value="PRIVACY_LAW">隐私与法规</a-select-option>
+                      <a-select-option value="SECURITY_BINARY">安全与二进制</a-select-option>
+                    </a-select>
+                    <a-radio-group v-model:value="checkFilter" size="small" button-style="solid">
+                      <a-radio-button value="all">全部 ({{ totalCheckedCount }})</a-radio-button>
+                      <a-radio-button value="failed">风险项 ({{ report.findings.length }})</a-radio-button>
+                      <a-radio-button value="passed">已通过 ({{ (report.passedChecks || []).length }})</a-radio-button>
+                      <a-radio-button value="skipped">未检测 ({{ (report.skippedChecks || []).length }})</a-radio-button>
+                    </a-radio-group>
+                  </a-space>
                 </template>
 
                 <a-empty v-if="!filteredChecks.length" description="当前筛选下无记录" />
@@ -300,18 +463,64 @@
                 </div>
               </a-card>
 
-              <a-card v-if="report.domainProbe" title="官网在线探测（app-ads.txt & robots.txt）" :bordered="false" class="section-card">
+              <a-card v-if="report.domainProbe" title="官网在线探测（app-ads.txt / 隐私政策 / Deep Link）" :bordered="false" class="section-card">
                 <a-descriptions :column="2" size="small" bordered>
-                  <a-descriptions-item label="探测地址">{{ report.domainProbe.appAdsTxtUrl || '-' }}</a-descriptions-item>
-                  <a-descriptions-item label="HTTP 状态">{{ report.domainProbe.appAdsTxtHttpStatus }}</a-descriptions-item>
-                  <a-descriptions-item label="robots.txt 拦截">
-                    <a-tag :color="report.domainProbe.robotsTxtBlockingAppAds ? 'red' : 'green'">
-                      {{ report.domainProbe.robotsTxtBlockingAppAds ? '已拦截（高危）' : '未拦截' }}
-                    </a-tag>
-                  </a-descriptions-item>
-                  <a-descriptions-item label="缺失授权广告商">
-                    {{ report.domainProbe.missingAdDomains.join(', ') || '无' }}
-                  </a-descriptions-item>
+                  <template v-if="report.domainProbe.appAdsTxtUrl">
+                    <a-descriptions-item label="app-ads.txt 地址">{{ report.domainProbe.appAdsTxtUrl }}</a-descriptions-item>
+                    <a-descriptions-item label="app-ads.txt 状态">
+                      <a-tag :color="report.domainProbe.appAdsTxtReachable ? 'green' : 'red'">
+                        HTTP {{ report.domainProbe.appAdsTxtHttpStatus || '不可达' }}
+                      </a-tag>
+                    </a-descriptions-item>
+                    <a-descriptions-item label="robots.txt 拦截">
+                      <a-tag :color="report.domainProbe.robotsTxtBlockingAppAds ? 'red' : 'green'">
+                        {{ report.domainProbe.robotsTxtBlockingAppAds ? '已拦截（高危）' : '未拦截' }}
+                      </a-tag>
+                    </a-descriptions-item>
+                    <a-descriptions-item label="缺失授权广告商">
+                      {{ (report.domainProbe.missingAdDomains || []).join(', ') || '无' }}
+                    </a-descriptions-item>
+                  </template>
+                  <template v-if="report.domainProbe.privacyPolicyUrl">
+                    <a-descriptions-item label="隐私政策链接">{{ report.domainProbe.privacyPolicyUrl }}</a-descriptions-item>
+                    <a-descriptions-item label="隐私政策探测">
+                      <a-tag :color="report.domainProbe.privacyPolicyReachable && report.domainProbe.privacyPolicyHttps ? 'green' : 'red'">
+                        {{
+                          report.domainProbe.privacyPolicyReachable
+                            ? `HTTPS 正常 (HTTP ${report.domainProbe.privacyPolicyHttpStatus})`
+                            : report.domainProbe.privacyPolicyError || '不可达'
+                        }}
+                      </a-tag>
+                    </a-descriptions-item>
+                    <a-descriptions-item
+                      v-if="report.domainProbe.privacyPolicyReachable"
+                      label="隐私政策未披露 SDK"
+                      :span="2"
+                    >
+                      <template v-if="(report.domainProbe.privacyPolicyMissingSdkMentions || []).length">
+                        <a-tag
+                          v-for="sdk in report.domainProbe.privacyPolicyMissingSdkMentions"
+                          :key="sdk"
+                          color="orange"
+                        >
+                          {{ sdk }}
+                        </a-tag>
+                      </template>
+                      <a-tag v-else color="green">已核对通过（或 SPA 页面跳过）</a-tag>
+                    </a-descriptions-item>
+                  </template>
+                  <template v-if="report.domainProbe.deepLinkWellKnownUrl">
+                    <a-descriptions-item label="Deep Link 配置地址">{{ report.domainProbe.deepLinkWellKnownUrl }}</a-descriptions-item>
+                    <a-descriptions-item label="Deep Link 校验">
+                      <a-tag :color="report.domainProbe.deepLinkReachable && report.domainProbe.deepLinkAppIdMatched ? 'green' : 'red'">
+                        {{
+                          report.domainProbe.deepLinkReachable && report.domainProbe.deepLinkAppIdMatched
+                            ? '可达且包名匹配'
+                            : report.domainProbe.deepLinkError || '未通过'
+                        }}
+                      </a-tag>
+                    </a-descriptions-item>
+                  </template>
                 </a-descriptions>
               </a-card>
 
@@ -324,10 +533,16 @@
                     </a-space>
                     <pre class="code-preview">{{ report.artifacts.applePrivacyManifestXml }}</pre>
                   </a-tab-pane>
-                  <a-tab-pane key="csv" tab="谷歌数据安全表 (Data Safety CSV)">
+                  <a-tab-pane key="csv" tab="谷歌数据安全参考表 (Data Safety CSV)">
+                    <a-alert
+                      type="info"
+                      show-icon
+                      style="margin-bottom: 10px"
+                      message="该 CSV 为基于包内 SDK 汇总生成的预填参考清单；导入 Play Console 前请对照官方最新导出模板核对各细项 Question ID。"
+                    />
                     <a-space class="artifact-actions">
                       <a-button size="small" @click="copyText(report.artifacts.googleDataSafetyCsv)">复制内容</a-button>
-                      <a-button size="small" type="primary" @click="downloadFile('data_safety.csv', report.artifacts.googleDataSafetyCsv)">下载 CSV</a-button>
+                      <a-button size="small" type="primary" @click="downloadFile('data_safety_reference.csv', report.artifacts.googleDataSafetyCsv)">下载参考 CSV</a-button>
                     </a-space>
                     <pre class="code-preview">{{ report.artifacts.googleDataSafetyCsv }}</pre>
                   </a-tab-pane>
@@ -348,126 +563,28 @@
             </template>
           </a-col>
         </a-row>
-      </a-tab-pane>
-
-      <!-- Tab 2: SDK 指纹目录 -->
-      <a-tab-pane key="sdks" tab="内置 SDK 目录">
-        <a-card :bordered="false">
-          <a-table :data-source="sdkList" :columns="sdkColumns" row-key="sdkCode" size="small">
-            <template #bodyCell="{ column, record }">
-              <template v-if="column.key === 'sdkCategory'">
-                <a-tag>{{ formatCategory(record.sdkCategory) }}</a-tag>
-              </template>
-              <template v-else-if="column.key === 'links'">
-                <a-space>
-                  <a v-if="record.officialDocUrl" :href="record.officialDocUrl" target="_blank">官方文档</a>
-                  <a v-if="record.sourceRepoUrl" :href="record.sourceRepoUrl" target="_blank">GitHub</a>
-                </a-space>
-              </template>
-            </template>
-          </a-table>
-        </a-card>
-      </a-tab-pane>
-
-      <!-- Tab 3: 规则库目录 -->
-      <a-tab-pane key="rules" tab="内置校验规则">
-        <a-card :bordered="false">
-          <a-table :data-source="ruleList" :columns="ruleColumns" row-key="ruleCode" size="small">
-            <template #bodyCell="{ column, record }">
-              <template v-if="column.key === 'pillar'">
-                <a-tag color="geekblue">{{ formatPillar(record.pillar) }}</a-tag>
-              </template>
-              <template v-else-if="column.key === 'severity'">
-                <a-tag :color="record.severity === 'BLOCKER' ? 'red' : 'orange'">{{ formatSeverity(record.severity) }}</a-tag>
-              </template>
-              <template v-else-if="column.key === 'targetMarkets'">
-                <a-tag v-for="m in record.targetMarkets" :key="m">{{ m }}</a-tag>
-              </template>
-              <template v-else-if="column.key === 'officialDocUrl'">
-                <a v-if="record.officialDocUrl" :href="record.officialDocUrl" target="_blank" rel="noopener noreferrer">
-                  官方出处 ↗
-                </a>
-                <span v-else>-</span>
-              </template>
-            </template>
-          </a-table>
-        </a-card>
-      </a-tab-pane>
-
-      <!-- Tab 4: 未知 SDK 统计 -->
-      <a-tab-pane key="unknown" tab="未知 SDK 统计">
-        <a-card :bordered="false">
-          <a-table :data-source="unknownList" :columns="unknownColumns" row-key="id" size="small" />
-        </a-card>
-      </a-tab-pane>
-
-      <!-- Tab 5: 扫描历史与趋势 -->
-      <a-tab-pane key="history" tab="扫描历史">
-        <a-card :bordered="false">
-          <a-table :data-source="historyList" :columns="historyColumns" row-key="id" size="small">
-            <template #bodyCell="{ column, record }">
-              <template v-if="column.key === 'complianceScore'">
-                <a-tag :color="record.complianceScore >= 80 ? 'green' : record.complianceScore >= 50 ? 'orange' : 'red'">
-                  {{ record.complianceScore }} 分
-                </a-tag>
-              </template>
-            </template>
-          </a-table>
-        </a-card>
-      </a-tab-pane>
-
-      <!-- Tab 6: 官方政策变更巡检 -->
-      <a-tab-pane key="policy" tab="政策变更巡检">
-        <a-card :bordered="false">
-          <div style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center">
-            <span style="color: #555; font-size: 13px">每日 04:00 自动定时巡检，支持一键手动抓取并对比 SHA-256 变更</span>
-            <a-button type="primary" :loading="checkingPolicies" @click="handleCheckPolicies">
-              立即巡检全部官方源
-            </a-button>
-          </div>
-          <a-table :data-source="policySources" :columns="policyColumns" row-key="id" size="small">
-            <template #bodyCell="{ column, record }">
-              <template v-if="column.key === 'sourceUrl'">
-                <a :href="record.sourceUrl" target="_blank" rel="noopener noreferrer">{{ record.sourceUrl }}</a>
-              </template>
-              <template v-else-if="column.key === 'lastContentHash'">
-                <code>{{ record.lastContentHash ? record.lastContentHash.slice(0, 12) + '...' : '未初始化' }}</code>
-              </template>
-            </template>
-          </a-table>
-        </a-card>
-      </a-tab-pane>
-    </a-tabs>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import {
+  getComplianceCatalog,
   getComplianceEngineStatus,
-  getCompliancePolicySources,
-  getComplianceRules,
-  getComplianceScanHistory,
-  getComplianceSdks,
-  getUnknownSdkStats,
   reloadComplianceEngine,
   runComplianceScan,
-  triggerPolicySourcesCheck,
 } from '@/apis/compliance'
 import type {
+  ComplianceCatalogVO,
   EngineStatusVO,
-  PolicySourceItem,
-  RuleCatalogItem,
-  ScanHistoryItem,
   ScanReportVO,
   ScanRequestDTO,
-  SdkCatalogItem,
-  UnknownSdkStatItem,
 } from '@/apis/compliance/type'
-import { parseAppPackageOrConfig } from '@/utils/appPackageParser'
+import { parseAppPackageInWorker } from '@/utils/appPackageParserClient'
 
-const activeTab = ref('scanner')
+const router = useRouter()
 const locale = ref<'zh' | 'en'>('zh')
 const scanning = ref(false)
 const reloading = ref(false)
@@ -475,6 +592,8 @@ const engineStatus = ref<EngineStatusVO | null>(null)
 const report = ref<ScanReportVO | null>(null)
 const scanDiff = ref<{ fixedCount: number; addedCount: number; remainingCount: number } | null>(null)
 const checkFilter = ref<'all' | 'failed' | 'passed' | 'skipped'>('all')
+const reportPillarFilter = ref<string>('all')
+const reportKeyword = ref('')
 const expandedFindings = ref<string[]>([])
 
 const totalCheckedCount = computed(() => {
@@ -491,38 +610,45 @@ const filteredChecks = computed(() => {
   const failed = report.value.findings || []
   const passed = report.value.passedChecks || []
   const skipped = report.value.skippedChecks || []
-  if (checkFilter.value === 'failed') return failed
-  if (checkFilter.value === 'passed') return passed
-  if (checkFilter.value === 'skipped') return skipped
-  return [...failed, ...passed, ...skipped]
+  let base = [...failed, ...passed, ...skipped]
+  if (checkFilter.value === 'failed') base = failed
+  else if (checkFilter.value === 'passed') base = passed
+  else if (checkFilter.value === 'skipped') base = skipped
+
+  const kw = reportKeyword.value.trim().toLowerCase()
+  return base.filter((item) => {
+    if (reportPillarFilter.value !== 'all' && item.pillar !== reportPillarFilter.value) return false
+    if (!kw) return true
+    return (
+      item.title.toLowerCase().includes(kw) ||
+      item.ruleCode.toLowerCase().includes(kw) ||
+      (item.guidelineRef || '').toLowerCase().includes(kw)
+    )
+  })
 })
-const sdkList = ref<SdkCatalogItem[]>([])
-const ruleList = ref<RuleCatalogItem[]>([])
-const unknownList = ref<UnknownSdkStatItem[]>([])
-const historyList = ref<ScanHistoryItem[]>([])
-const policySources = ref<PolicySourceItem[]>([])
-const checkingPolicies = ref(false)
 
-const historyColumns = [
-  { title: '平台', dataIndex: 'platform', key: 'platform', width: 80 },
-  { title: '应用包名', dataIndex: 'appIdentifier', key: 'appIdentifier' },
-  { title: '版本', dataIndex: 'appVersion', key: 'appVersion', width: 90 },
-  { title: '健康分', dataIndex: 'complianceScore', key: 'complianceScore', width: 90 },
-  { title: '必拒', dataIndex: 'blockerCount', key: 'blockerCount', width: 70 },
-  { title: '警告', dataIndex: 'warningCount', key: 'warningCount', width: 70 },
-  { title: '通过', dataIndex: 'passedRuleCount', key: 'passedRuleCount', width: 70 },
-  { title: 'SDK 数', dataIndex: 'detectedSdkCount', key: 'detectedSdkCount', width: 80 },
-  { title: '扫描时间', dataIndex: 'scannedAt', key: 'scannedAt', width: 170 },
-]
+const overviewCatalog = ref<ComplianceCatalogVO | null>(null)
+const overviewPlatform = ref<'ios' | 'android' | 'all'>('ios')
 
-const policyColumns = [
-  { title: '平台', dataIndex: 'platform', key: 'platform', width: 90 },
-  { title: '监控源编码', dataIndex: 'sourceCode', key: 'sourceCode', width: 190 },
-  { title: '官方 URL', dataIndex: 'sourceUrl', key: 'sourceUrl' },
-  { title: '内容 Hash', dataIndex: 'lastContentHash', key: 'lastContentHash', width: 130 },
-  { title: '上次巡检', dataIndex: 'lastCheckedAt', key: 'lastCheckedAt', width: 170 },
-  { title: '最近变更', dataIndex: 'lastChangedAt', key: 'lastChangedAt', width: 170 },
-]
+const loadOverviewCatalog = async () => {
+  try {
+    const res = await getComplianceCatalog(overviewPlatform.value, locale.value)
+    overviewCatalog.value = res.data
+  } catch {
+    // ignore
+  }
+}
+
+const handleOverviewPlatformChange = () => {
+  loadOverviewCatalog()
+}
+
+const jumpToRuleCatalog = (platform: 'ios' | 'android' | 'all', categoryCode: string) => {
+  router.push({
+    path: '/compliance/catalog',
+    query: { platform, category: categoryCode },
+  })
+}
 
 const parsedFileName = ref('')
 const parsedSummary = ref<string[]>([])
@@ -560,6 +686,8 @@ const form = reactive<ScanRequestDTO>({
   hasContentModerationFlow: false,
   iosBuildSdkVersion: '',
   declaredRequiredReasonApis: [],
+  detectedRequiredReasonApis: [],
+  missingPurposeStrings: [],
   detectedSecretTypes: [],
   unprotectedExportedComponents: [],
   debugSigned: false,
@@ -576,10 +704,7 @@ const form = reactive<ScanRequestDTO>({
   usesStoreKit1: false,
   hasAssnV2Configured: false,
   hasGoogleExternalBillingDeclared: false,
-  hasChinaIcpFiling: false,
-  isGameApp: false,
-  hasChinaGameIsbn: false,
-  hasRegionalPrivacyCompliance: false,
+  hasSca3ds2Verified: false,
   hasEaaAccessibilityChecked: false,
   unsignedSdkFrameworks: [],
   bonjourServices: [],
@@ -595,11 +720,26 @@ const form = reactive<ScanRequestDTO>({
   requiresLoginWithoutGuestMode: false,
   iosIconHasAlphaChannel: false,
   hasProminentDisclosure: false,
+  hasServiceMissingFgsType: false,
+  detectedPrivateApiSymbols: [],
+  templateSpamIndicators: [],
+  hasMiniAppsOrDynamicCode: false,
+  hasMiniAppComplianceReady: false,
+  hasAgeRestrictedContent: false,
+  hasAgeAssuranceReady: false,
+  asiSecurityFindings: [],
+  packageSizeBytes: 0,
+  hasEuAiActCompliance: false,
+  hasUkAadcCompliance: false,
+  hasWaMhmdaCompliance: false,
+  hasBrLgpdCompliance: false,
+  hasJpAppiCompliance: false,
+  hasSeaPdpaCompliance: false,
+  hasKrPipaCompliance: false,
+  hasInDpdpCompliance: false,
+  hasSaPdplCompliance: false,
+  hasXDeveloperPolicyCompliance: false,
 })
-
-const hasNonEuRegionalMarket = computed(() =>
-  form.targetMarkets.some((m) => ['BR', 'JP', 'KR', 'SG', 'TH'].includes(m))
-)
 
 const formatSeverity = (severity: string) => {
   if (severity === 'BLOCKER') return '必拒风险'
@@ -662,34 +802,11 @@ const detectedSdkColumns = [
   { title: '版本状态', key: 'versionCompliant' },
 ]
 
-const sdkColumns = [
-  { title: '编码', dataIndex: 'sdkCode', key: 'sdkCode' },
-  { title: '名称', dataIndex: 'sdkName', key: 'sdkName' },
-  { title: '分类', key: 'sdkCategory' },
-  { title: 'app-ads.txt 域名', dataIndex: 'appAdsTxtDomain', key: 'appAdsTxtDomain' },
-  { title: '官方核对来源', key: 'links' },
-]
-
-const ruleColumns = [
-  { title: '规则编码', dataIndex: 'ruleCode', key: 'ruleCode' },
-  { title: '支柱', key: 'pillar' },
-  { title: '平台', dataIndex: 'platform', key: 'platform' },
-  { title: '级别', key: 'severity' },
-  { title: '适用市场', key: 'targetMarkets' },
-  { title: '标题', dataIndex: 'title', key: 'title' },
-  { title: '官方证据', key: 'officialDocUrl' },
-]
-
-const unknownColumns = [
-  { title: '平台', dataIndex: 'platform', key: 'platform' },
-  { title: '原始未命中标识', dataIndex: 'rawIdentifier', key: 'rawIdentifier' },
-  { title: '累计出现次数', dataIndex: 'hitCount', key: 'hitCount' },
-  { title: '最近发现时间', dataIndex: 'lastSeenAt', key: 'lastSeenAt' },
-]
-
 const handleFileDrop = async (file: File) => {
+  const hideLoading = message.loading(`正在本地后台解析 ${file.name}（绝不上传原包）...`, 0)
   try {
-    const parsed = await parseAppPackageOrConfig(file)
+    const parsed = await parseAppPackageInWorker(file)
+    hideLoading()
     parsedFileName.value = parsed.fileName
     parsedSummary.value = parsed.autoSummary
     form.platform = parsed.platform
@@ -715,6 +832,8 @@ const handleFileDrop = async (file: File) => {
     form.iosMinimumOsVersion = parsed.iosMinimumOsVersion || ''
     form.iosIconHasAlphaChannel = Boolean(parsed.iosIconHasAlphaChannel)
     form.declaredRequiredReasonApis = parsed.declaredRequiredReasonApis || []
+    form.detectedRequiredReasonApis = parsed.detectedRequiredReasonApis || []
+    form.missingPurposeStrings = parsed.missingPurposeStrings || []
     form.detectedSecretTypes = parsed.detectedSecretTypes || []
     form.unprotectedExportedComponents = parsed.unprotectedExportedComponents || []
     form.debugSigned = Boolean(parsed.debugSigned)
@@ -726,9 +845,17 @@ const handleFileDrop = async (file: File) => {
     form.unsignedSdkFrameworks = parsed.unsignedSdkFrameworks || []
     form.bonjourServices = parsed.bonjourServices || []
     form.foregroundServiceTypes = parsed.foregroundServiceTypes || []
+    form.hasServiceMissingFgsType = Boolean(parsed.hasServiceMissingFgsType)
     form.usesDeprecatedSafetyNet = Boolean(parsed.usesDeprecatedSafetyNet)
     form.locksOrientationOrNonResizable = Boolean(parsed.locksOrientationOrNonResizable)
     form.adTestModeIndicators = parsed.adTestModeIndicators || []
+    form.asiSecurityFindings = parsed.asiSecurityFindings || []
+    form.detectedPrivateApiSymbols = parsed.detectedPrivateApiSymbols || []
+    form.templateSpamIndicators = parsed.templateSpamIndicators || []
+    form.usesStoreKit1 = Boolean(parsed.usesStoreKit1)
+    form.isWebViewWrapper = Boolean(parsed.isWebViewWrapper)
+    form.binaryHygieneFlags = parsed.binaryHygieneFlags || []
+    form.packageSizeBytes = parsed.packageSizeBytes || 0
     if (!form.developerDomain && parsed.appLinkHosts && parsed.appLinkHosts.length > 0) {
       const ownHost = parsed.appLinkHosts.find(
         (h) => !/(google|facebook|firebase|stripe|onelink|app\.link)/i.test(h)
@@ -736,6 +863,7 @@ const handleFileDrop = async (file: File) => {
       if (ownHost) form.developerDomain = ownHost
     }
     form.manifestKeys = parsed.manifestKeys
+    form.entitlements = parsed.entitlements
     hasAttKey.value = Boolean(parsed.manifestKeys.NSUserTrackingUsageDescription)
     hasEncryptionKey.value = Boolean(parsed.manifestKeys.ITSAppUsesNonExemptEncryption)
     hasSiwaEntitlement.value = parsed.entitlements.includes('com.apple.developer.applesignin')
@@ -743,12 +871,57 @@ const handleFileDrop = async (file: File) => {
     message.success(`本地自动解析完成：${file.name}`)
     await handleScan()
   } catch (err: any) {
+    hideLoading()
     message.error(err?.message || '文件解析失败，请确认文件格式有效')
   }
   return false
 }
 
+const resetParsedTechnicalFields = () => {
+  form.manifestKeys = {}
+  form.entitlements = []
+  form.skadnetworkIds = []
+  form.permissions = []
+  form.nativeAbis = []
+  form.hasNativeSoLibs = false
+  form.debuggable = false
+  form.usesCleartextTraffic = false
+  form.allowBackup = false
+  form.atsAllowsArbitraryLoads = false
+  form.backgroundModes = []
+  form.querySchemes = []
+  form.iosBuildSdkVersion = ''
+  form.iosMinimumOsVersion = ''
+  form.iosIconHasAlphaChannel = false
+  form.declaredRequiredReasonApis = []
+  form.detectedRequiredReasonApis = []
+  form.missingPurposeStrings = []
+  form.detectedSecretTypes = []
+  form.unprotectedExportedComponents = []
+  form.debugSigned = false
+  form.devEndpoints = []
+  form.unaligned16KbSoLibs = []
+  form.registeredUrlSchemes = []
+  form.appLinkHosts = []
+  form.unverifiedHttpLinkHosts = []
+  form.unsignedSdkFrameworks = []
+  form.bonjourServices = []
+  form.foregroundServiceTypes = []
+  form.hasServiceMissingFgsType = false
+  form.usesDeprecatedSafetyNet = false
+  form.locksOrientationOrNonResizable = false
+  form.adTestModeIndicators = []
+  form.asiSecurityFindings = []
+  form.detectedPrivateApiSymbols = []
+  form.templateSpamIndicators = []
+  form.usesStoreKit1 = false
+  form.isWebViewWrapper = false
+  form.binaryHygieneFlags = []
+  form.packageSizeBytes = 0
+}
+
 const runDemo = async (type: 'ios_violation' | 'android_eea_ad' | 'clean') => {
+  resetParsedTechnicalFields()
   if (type === 'ios_violation') {
     parsedFileName.value = 'DemoPayApp.ipa（模拟）'
     parsedSummary.value = ['平台：iOS (.ipa)', '包名：com.demo.iospay', '识别框架：3 个', '隐私清单：缺失']
@@ -813,22 +986,41 @@ const runDemo = async (type: 'ios_violation' | 'android_eea_ad' | 'clean') => {
 }
 
 const buildPayload = (): ScanRequestDTO => {
-  const manifestKeys: Record<string, string> = {}
-  if (hasAttKey.value) manifestKeys.NSUserTrackingUsageDescription = 'Used to deliver personalized ads.'
-  if (hasEncryptionKey.value) manifestKeys.ITSAppUsesNonExemptEncryption = 'false'
-  const entitlements: string[] = []
-  if (hasSiwaEntitlement.value) entitlements.push('com.apple.developer.applesignin')
+  const manifestKeys: Record<string, string> = { ...(form.manifestKeys || {}) }
+  if (hasAttKey.value) {
+    if (!manifestKeys.NSUserTrackingUsageDescription) {
+      manifestKeys.NSUserTrackingUsageDescription = 'Used to deliver personalized ads.'
+    }
+  } else {
+    delete manifestKeys.NSUserTrackingUsageDescription
+  }
+  if (hasEncryptionKey.value) {
+    if (!manifestKeys.ITSAppUsesNonExemptEncryption) {
+      manifestKeys.ITSAppUsesNonExemptEncryption = 'false'
+    }
+  } else {
+    delete manifestKeys.ITSAppUsesNonExemptEncryption
+  }
+
+  const entitlementSet = new Set<string>(form.entitlements || [])
+  if (hasSiwaEntitlement.value) {
+    entitlementSet.add('com.apple.developer.applesignin')
+  } else {
+    entitlementSet.delete('com.apple.developer.applesignin')
+  }
+
   const deps = rawDepsText.value
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
 
+  const noProbeTarget = !form.developerDomain?.trim() && !form.privacyPolicyUrl?.trim()
   return {
     ...form,
     manifestKeys,
-    entitlements,
+    entitlements: Array.from(entitlementSet),
     rawDependencies: deps,
-    skipDomainProbe: !form.developerDomain?.trim() && !form.privacyPolicyUrl?.trim(),
+    skipDomainProbe: Boolean(form.skipDomainProbe) || noProbeTarget,
   }
 }
 
@@ -868,7 +1060,7 @@ const handleScan = async () => {
 }
 
 const handleLocaleChange = () => {
-  loadRules()
+  loadOverviewCatalog()
   if (report.value) {
     handleScan()
   }
@@ -883,87 +1075,18 @@ const loadStatus = async () => {
   }
 }
 
-const loadSdks = async () => {
-  try {
-    const res = await getComplianceSdks()
-    sdkList.value = res.data || []
-  } catch {
-    sdkList.value = []
-  }
-}
-
-const loadRules = async () => {
-  try {
-    const res = await getComplianceRules(locale.value)
-    ruleList.value = res.data || []
-  } catch {
-    ruleList.value = []
-  }
-}
-
-const loadUnknownSdks = async () => {
-  try {
-    const res = await getUnknownSdkStats(50)
-    unknownList.value = res.data || []
-  } catch {
-    unknownList.value = []
-  }
-}
-
-const loadHistory = async () => {
-  try {
-    const res = await getComplianceScanHistory(undefined, 50)
-    historyList.value = res.data || []
-  } catch {
-    historyList.value = []
-  }
-}
-
-const loadPolicySources = async () => {
-  try {
-    const res = await getCompliancePolicySources()
-    policySources.value = res.data || []
-  } catch {
-    policySources.value = []
-  }
-}
-
-const handleCheckPolicies = async () => {
-  checkingPolicies.value = true
-  try {
-    const res = await triggerPolicySourcesCheck()
-    const items = res.data || []
-    const changed = items.filter((i) => i.changed).length
-    const failed = items.filter((i) => i.errorMessage).length
-    message.success(`巡检完成：共 ${items.length} 个官方源，发现变更 ${changed} 个，异常 ${failed} 个`)
-    await loadPolicySources()
-  } catch (err: any) {
-    message.error(err?.message || '巡检失败')
-  } finally {
-    checkingPolicies.value = false
-  }
-}
-
 const handleReloadEngine = async () => {
   reloading.value = true
   try {
     const res = await reloadComplianceEngine()
     engineStatus.value = res.data
-    await Promise.all([loadSdks(), loadRules()])
+    await loadOverviewCatalog()
     message.success(`规则引擎已热刷新至版本 ${res.data.releaseVersion}`)
   } catch (err: any) {
     message.error(err?.message || '热刷新失败')
   } finally {
     reloading.value = false
   }
-}
-
-const handleTabChange = (key: string) => {
-  if (key === 'sdks') loadSdks()
-  if (key === 'rules') loadRules()
-  if (key === 'unknown') loadUnknownSdks()
-  if (key === 'history') loadHistory()
-  if (key === 'policy') loadPolicySources()
 }
 
 const copyText = async (content: string) => {
@@ -983,6 +1106,7 @@ const downloadFile = (filename: string, content: string) => {
 
 onMounted(() => {
   loadStatus()
+  loadOverviewCatalog()
 })
 </script>
 
@@ -1063,6 +1187,89 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.capability-overview-card {
+  min-height: 420px;
+}
+.overview-tip {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: #595959;
+}
+.scenario-card {
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: #fafafa;
+  cursor: pointer;
+  height: 100%;
+  transition: all 0.2s ease;
+}
+.scenario-card:hover {
+  border-color: #1677ff;
+  background: #f0f7ff;
+}
+.scenario-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.scenario-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f1f1f;
+}
+.scenario-desc {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: #8c8c8c;
+  line-height: 1.5;
+}
+.scenario-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.scenario-preview-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #262626;
+}
+.mini-tag {
+  margin-right: 0;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 4px;
+}
+.preview-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scenario-more {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #1677ff;
+  font-weight: 500;
+}
+.catalog-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.catalog-collapse {
+  background: #fff;
+}
+.group-desc-inline {
+  font-size: 12px;
+  color: #8c8c8c;
+  font-weight: 400;
 }
 .finding-meta {
   margin: 0 0 8px;

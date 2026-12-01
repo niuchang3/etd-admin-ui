@@ -35,6 +35,8 @@ export interface ScanRequestDTO {
   metaLduEnabled?: boolean
   iosBuildSdkVersion?: string
   declaredRequiredReasonApis?: string[]
+  detectedRequiredReasonApis?: string[]
+  missingPurposeStrings?: string[]
   privacyPolicyUrl?: string
   hasUgcOrAiContent?: boolean
   hasContentModerationFlow?: boolean
@@ -54,10 +56,7 @@ export interface ScanRequestDTO {
   usesStoreKit1?: boolean
   hasAssnV2Configured?: boolean
   hasGoogleExternalBillingDeclared?: boolean
-  hasChinaIcpFiling?: boolean
-  isGameApp?: boolean
-  hasChinaGameIsbn?: boolean
-  hasRegionalPrivacyCompliance?: boolean
+  hasSca3ds2Verified?: boolean
   hasEaaAccessibilityChecked?: boolean
   unsignedSdkFrameworks?: string[]
   bonjourServices?: string[]
@@ -73,6 +72,47 @@ export interface ScanRequestDTO {
   requiresLoginWithoutGuestMode?: boolean
   iosIconHasAlphaChannel?: boolean
   hasProminentDisclosure?: boolean
+  hasServiceMissingFgsType?: boolean
+  detectedPrivateApiSymbols?: string[]
+  templateSpamIndicators?: string[]
+  hasMiniAppsOrDynamicCode?: boolean
+  hasMiniAppComplianceReady?: boolean
+  hasAgeRestrictedContent?: boolean
+  hasAgeAssuranceReady?: boolean
+  asiSecurityFindings?: string[]
+  packageSizeBytes?: number
+  hasEuAiActCompliance?: boolean
+  hasUkAadcCompliance?: boolean
+  hasWaMhmdaCompliance?: boolean
+  hasBrLgpdCompliance?: boolean
+  hasJpAppiCompliance?: boolean
+  hasSeaPdpaCompliance?: boolean
+  hasKrPipaCompliance?: boolean
+  hasInDpdpCompliance?: boolean
+  hasSaPdplCompliance?: boolean
+  hasXDeveloperPolicyCompliance?: boolean
+  binaryHygieneFlags?: string[]
+  hasCaPipedaCompliance?: boolean
+  hasAuPrivacyActCompliance?: boolean
+  hasAePdplCompliance?: boolean
+  hasChFadpCompliance?: boolean
+  hasUsGpcSignalSupport?: boolean
+  hasUkOnlineSafetyCompliance?: boolean
+  hasEuDataActCompliance?: boolean
+  hasPlayCsaeCompliance?: boolean
+  hasParentalGateVerified?: boolean
+  hasLootBoxOddsDisclosed?: boolean
+  hasSubscriptionCancelTransparency?: boolean
+  hasBackgroundLocationDisclaimer?: boolean
+  hasPlayDataSafetySynced?: boolean
+  hasAppleNutritionLabelSynced?: boolean
+  hasRefundPolicyUrlReady?: boolean
+  hasAdExperiencePolicyVerified?: boolean
+  hasPlayFamiliesAgeScreen?: boolean
+  hasCryptoLicenseVerified?: boolean
+  hasFinancialAprDisclosed?: boolean
+  hasMedicalDisclaimerReady?: boolean
+  hasAccountDeletionWebUrl?: boolean
 }
 
 export interface DetectedSdkVO {
@@ -117,6 +157,7 @@ export interface AppAdsTxtProbeVO {
   privacyPolicyReachable?: boolean
   privacyPolicyHttpStatus?: number
   privacyPolicyError?: string
+  privacyPolicyMissingSdkMentions?: string[]
   deepLinkWellKnownUrl?: string
   deepLinkReachable?: boolean
   deepLinkAppIdMatched?: boolean
@@ -186,6 +227,33 @@ export interface RuleCatalogItem {
   title: string
   summary: string
   remediationStepsMd?: string
+}
+
+export interface RuleCategoryGroupVO {
+  categoryCode: string
+  platformScope: string
+  name: string
+  description: string
+  sort: number
+  totalCount: number
+  blockerCount: number
+  warningCount: number
+  iosCount: number
+  androidCount: number
+  rules: RuleCatalogItem[]
+}
+
+export interface ComplianceCatalogVO {
+  releaseVersion: string
+  locale: string
+  platformFilter: string
+  totalRuleCount: number
+  iosApplicableCount: number
+  androidApplicableCount: number
+  iosOnlyCount: number
+  androidOnlyCount: number
+  bothPlatformCount: number
+  categories: RuleCategoryGroupVO[]
 }
 
 export interface UnknownSdkStatItem {

@@ -1,4 +1,6 @@
 import { unzipSync, strFromU8 } from 'fflate'
+import { parseBinaryPlist, type PlistValue } from './binaryPlistParser'
+import { parseAabProtobufManifest, type ParsedAndroidManifestData } from './aabManifestParser'
 
 export interface ParsedAppMetadata {
   fileName: string
@@ -26,6 +28,8 @@ export interface ParsedAppMetadata {
   querySchemes: string[]
   iosBuildSdkVersion?: string
   declaredRequiredReasonApis?: string[]
+  detectedRequiredReasonApis?: string[]
+  missingPurposeStrings?: string[]
   detectedSecretTypes?: string[]
   unprotectedExportedComponents?: string[]
   debugSigned?: boolean
@@ -42,6 +46,14 @@ export interface ParsedAppMetadata {
   locksOrientationOrNonResizable?: boolean
   iosMinimumOsVersion?: string
   iosIconHasAlphaChannel?: boolean
+  hasServiceMissingFgsType?: boolean
+  packageSizeBytes?: number
+  asiSecurityFindings?: string[]
+  detectedPrivateApiSymbols?: string[]
+  templateSpamIndicators?: string[]
+  usesStoreKit1?: boolean
+  isWebViewWrapper?: boolean
+  binaryHygieneFlags?: string[]
   autoSummary: string[]
 }
 
@@ -87,15 +99,325 @@ const extractPlistStringValue = (xml: string, key: string): string => {
   return match ? match[1].trim() : ''
 }
 
+const isPlistDict = (val: PlistValue | undefined): val is { [key: string]: PlistValue } =>
+  val !== null && typeof val === 'object' && !Array.isArray(val) && !(val instanceof Uint8Array)
+
+const IOS_STATIC_SDK_SIGNATURES: Array<{ pattern: string; dep: string }> = [
+  { pattern: 'GADMobileAds', dep: 'GoogleMobileAds' },
+  { pattern: 'UMPRequestParameters', dep: 'UserMessagingPlatform' },
+  { pattern: 'FIRAnalytics', dep: 'FirebaseAnalytics' },
+  { pattern: 'FIRCrashlytics', dep: 'FirebaseCrashlytics' },
+  { pattern: 'FIRMessaging', dep: 'FirebaseMessaging' },
+  { pattern: 'FBSDKCoreKit', dep: 'FBSDKCoreKit' },
+  { pattern: 'FBSDKLoginKit', dep: 'FBSDKLoginKit' },
+  { pattern: 'STPPaymentSheet', dep: 'StripePaymentSheet' },
+  { pattern: 'AppsFlyerLib', dep: 'AppsFlyerLib' },
+  { pattern: 'ADJConfig', dep: 'AdjustSdk' },
+  { pattern: 'ALSdk', dep: 'AppLovinSDK' },
+  { pattern: 'PAGConfig', dep: 'PAGAdSDK' },
+  { pattern: 'UADSMetaData', dep: 'UnityAds' },
+  { pattern: 'RCPurchases', dep: 'RevenueCat' },
+  { pattern: 'SentrySDK', dep: 'Sentry' },
+  { pattern: 'OneSignalFramework', dep: 'OneSignal' },
+  { pattern: 'MixpanelInstance', dep: 'Mixpanel' },
+  { pattern: 'AMPLITUDE_API_KEY', dep: 'Amplitude' },
+  { pattern: 'IronSource', dep: 'IronSource' },
+  { pattern: 'AdyenDropIn', dep: 'Adyen' },
+  { pattern: 'AirwallexPayment', dep: 'Airwallex' },
+  { pattern: 'RazorpayCheckout', dep: 'Razorpay' },
+]
+
+const IOS_PRIVATE_API_SYMBOLS = [
+  '_LSApplicationWorkspace',
+  'allInstalledApplications',
+  'openApplicationWithBundleID:',
+  'UIWebView',
+  '_performMemoryWarning',
+  'setStatusBarStyle:',
+  'CTTelephonyNetworkInfoPrivate',
+]
+
+const MAX_IOS_BINARY_SCAN_BYTES = 40 * 1024 * 1024
+
+const IOS_PURPOSE_STRING_SYMBOLS: Array<{ symbol: string; keys: string[] }> = [
+  { symbol: 'AVCaptureDevice', keys: ['NSCameraUsageDescription'] },
+  {
+    symbol: 'CLLocationManager',
+    keys: ['NSLocationWhenInUseUsageDescription', 'NSLocationAlwaysAndWhenInUseUsageDescription'],
+  },
+  { symbol: 'PHPhotoLibrary', keys: ['NSPhotoLibraryUsageDescription'] },
+  { symbol: 'CNContactStore', keys: ['NSContactsUsageDescription'] },
+  { symbol: 'CBCentralManager', keys: ['NSBluetoothAlwaysUsageDescription'] },
+  { symbol: 'LAContext', keys: ['NSFaceIDUsageDescription'] },
+  { symbol: 'EKEventStore', keys: ['NSCalendarsUsageDescription', 'NSCalendarsFullAccessUsageDescription'] },
+  { symbol: 'SFSpeechRecognizer', keys: ['NSSpeechRecognitionUsageDescription'] },
+]
+
+const IOS_REQUIRED_REASON_API_SYMBOLS: Array<{ category: string; symbols: string[] }> = [
+  { category: 'NSPrivacyAccessedAPICategoryUserDefaults', symbols: ['NSUserDefaults'] },
+  { category: 'NSPrivacyAccessedAPICategorySystemBootTime', symbols: ['systemUptime', 'mach_absolute_time'] },
+  {
+    category: 'NSPrivacyAccessedAPICategoryFileTimestamp',
+    symbols: ['NSFileModificationDate', 'NSFileCreationDate'],
+  },
+  {
+    category: 'NSPrivacyAccessedAPICategoryDiskSpace',
+    symbols: ['volumeAvailableCapacityKey', 'NSFileSystemFreeSize'],
+  },
+  { category: 'NSPrivacyAccessedAPICategoryActiveKeyboards', symbols: ['activeInputModes'] },
+]
+
+const scanIosMainBinary = (
+  bytes: Uint8Array,
+  manifestKeys: Record<string, string>,
+  rawDependencies: Set<string>,
+  detectedPrivateApiSymbols: Set<string>,
+  templateSpamIndicators: Set<string>,
+  detectedRequiredReasonApis: Set<string>,
+  missingPurposeStrings: Set<string>
+): { usesStoreKit1: boolean; isWebViewWrapper: boolean } => {
+  const text = strFromU8(bytes, true)
+  for (const sig of IOS_STATIC_SDK_SIGNATURES) {
+    if (text.includes(sig.pattern)) {
+      rawDependencies.add(sig.dep)
+    }
+  }
+  for (const sym of IOS_PRIVATE_API_SYMBOLS) {
+    if (text.includes(sym)) {
+      detectedPrivateApiSymbols.add(sym)
+    }
+  }
+  for (const check of IOS_PURPOSE_STRING_SYMBOLS) {
+    if (text.includes(check.symbol)) {
+      const hasAnyKey = check.keys.some((k) => Boolean(manifestKeys[k] && manifestKeys[k].trim()))
+      if (!hasAnyKey) {
+        missingPurposeStrings.add(check.keys[0])
+      }
+    }
+  }
+  for (const apiGroup of IOS_REQUIRED_REASON_API_SYMBOLS) {
+    if (apiGroup.symbols.some((s) => text.includes(s))) {
+      detectedRequiredReasonApis.add(apiGroup.category)
+    }
+  }
+  const hasSk1 = text.includes('SKPaymentQueue') || text.includes('SKProductsRequest')
+  const hasSk2 = text.includes('StoreKit') && (text.includes('Product.products') || text.includes('Transaction.updates'))
+  const usesStoreKit1 = hasSk1 && !hasSk2
+
+  const hasWebView = text.includes('WKWebView')
+  const nativeUiHints = ['UITableViewController', 'UICollectionViewController', 'SwiftUI', 'AVPlayer', 'MKMapView']
+  const nativeCount = nativeUiHints.filter((h) => text.includes(h)).length
+  const isWebViewWrapper = hasWebView && nativeCount === 0 && bytes.length < 3 * 1024 * 1024
+
+  if (/webviewgold|appmySite|gonative|median\.co/i.test(text)) {
+    templateSpamIndicators.add('commercial webview wrapper template signature')
+  }
+  if (/JPEngine|JSPatch|MSCodePush|Rollout\.io/i.test(text)) {
+    templateSpamIndicators.add('dynamic hotfix / bait-and-switch framework signature (Guideline 2.5.2 / 2.5.19)')
+  }
+  return { usesStoreKit1, isWebViewWrapper }
+}
+
+const applyBinaryInfoPlist = (
+  dict: { [key: string]: PlistValue },
+  ctx: {
+    appIdentifier: string
+    appVersion: string
+    executableName: string
+    adMobAppId: string
+    hasConsentModeV2Keys: boolean
+    facebookAutoLogAppEventsEnabled: boolean
+    atsAllowsArbitraryLoads: boolean
+    iosBuildSdkVersion: string
+    iosMinimumOsVersion: string
+    manifestKeys: Record<string, string>
+    skadnetworkIds: Set<string>
+    backgroundModes: Set<string>
+    querySchemes: Set<string>
+    registeredUrlSchemes: Set<string>
+    bonjourServices: Set<string>
+  }
+) => {
+  if (typeof dict.CFBundleIdentifier === 'string' && dict.CFBundleIdentifier.trim()) {
+    ctx.appIdentifier = dict.CFBundleIdentifier.trim()
+  }
+  if (typeof dict.CFBundleShortVersionString === 'string' && dict.CFBundleShortVersionString.trim()) {
+    ctx.appVersion = dict.CFBundleShortVersionString.trim()
+  }
+  if (typeof dict.CFBundleExecutable === 'string' && dict.CFBundleExecutable.trim()) {
+    ctx.executableName = dict.CFBundleExecutable.trim()
+  }
+  if (typeof dict.GADApplicationIdentifier === 'string') {
+    ctx.adMobAppId = dict.GADApplicationIdentifier.trim()
+  }
+  if (typeof dict.MinimumOSVersion === 'string') {
+    ctx.iosMinimumOsVersion = dict.MinimumOSVersion.trim()
+  }
+  if (typeof dict.DTPlatformVersion === 'string' && dict.DTPlatformVersion.trim()) {
+    ctx.iosBuildSdkVersion = dict.DTPlatformVersion.trim()
+  } else if (typeof dict.DTSDKName === 'string') {
+    const sdkVerMatch = dict.DTSDKName.match(/([0-9]+\.[0-9]+)/)
+    if (sdkVerMatch) ctx.iosBuildSdkVersion = sdkVerMatch[1]
+  }
+  for (const [k, v] of Object.entries(dict)) {
+    if (k.startsWith('NS') && k.endsWith('UsageDescription') && typeof v === 'string') {
+      ctx.manifestKeys[k] = v.trim()
+    }
+  }
+  if (dict.ITSAppUsesNonExemptEncryption !== undefined) {
+    ctx.manifestKeys.ITSAppUsesNonExemptEncryption = String(dict.ITSAppUsesNonExemptEncryption)
+  }
+  if (typeof dict.NSAdvertisingAttributionReportEndpoint === 'string') {
+    ctx.manifestKeys.NSAdvertisingAttributionReportEndpoint = dict.NSAdvertisingAttributionReportEndpoint.trim()
+  }
+  if (isPlistDict(dict.NSAppTransportSecurity)) {
+    ctx.atsAllowsArbitraryLoads = dict.NSAppTransportSecurity.NSAllowsArbitraryLoads === true
+  }
+  if (dict.FacebookAutoLogAppEventsEnabled !== undefined) {
+    ctx.facebookAutoLogAppEventsEnabled = dict.FacebookAutoLogAppEventsEnabled !== false
+  }
+  ctx.hasConsentModeV2Keys = CONSENT_V2_IOS_KEYS.every((k) => dict[k] !== undefined)
+
+  if (Array.isArray(dict.UIBackgroundModes)) {
+    for (const m of dict.UIBackgroundModes) {
+      if (typeof m === 'string' && m.trim()) ctx.backgroundModes.add(m.trim())
+    }
+  }
+  if (Array.isArray(dict.LSApplicationQueriesSchemes)) {
+    for (const s of dict.LSApplicationQueriesSchemes) {
+      if (typeof s === 'string' && s.trim()) ctx.querySchemes.add(s.trim().toLowerCase())
+    }
+  }
+  if (Array.isArray(dict.SKAdNetworkItems)) {
+    for (const item of dict.SKAdNetworkItems) {
+      if (isPlistDict(item) && typeof item.SKAdNetworkIdentifier === 'string') {
+        ctx.skadnetworkIds.add(item.SKAdNetworkIdentifier.trim().toLowerCase())
+      }
+    }
+  }
+  if (Array.isArray(dict.CFBundleURLTypes)) {
+    for (const urlType of dict.CFBundleURLTypes) {
+      if (isPlistDict(urlType) && Array.isArray(urlType.CFBundleURLSchemes)) {
+        for (const scheme of urlType.CFBundleURLSchemes) {
+          if (typeof scheme === 'string' && scheme.trim()) {
+            ctx.registeredUrlSchemes.add(scheme.trim())
+          }
+        }
+      }
+    }
+  }
+  if (Array.isArray(dict.NSBonjourServices)) {
+    for (const svc of dict.NSBonjourServices) {
+      if (typeof svc === 'string' && svc.trim()) ctx.bonjourServices.add(svc.trim())
+    }
+  }
+}
+
+const collectIosPlistHygieneFlags = (
+  plist: { [key: string]: PlistValue },
+  rawText: string,
+  ctx: {
+    manifestKeys: Record<string, string>
+    backgroundModes: Set<string>
+    querySchemes: Set<string>
+    registeredUrlSchemes: Set<string>
+  },
+  flags: Set<string>
+): void => {
+  if (plist.UIFileSharingEnabled === true) {
+    flags.add('IOS_UI_FILE_SHARING_ENABLED:UIFileSharingEnabled=true')
+  }
+  if (plist.UIRequiresFullScreen === true) {
+    flags.add('IOS_SUPPRESS_STATUS_BAR_OR_IPAD_MULTITASKING:UIRequiresFullScreen=true')
+  }
+  if (!plist.UILaunchStoryboardName && !plist.UILaunchScreen) {
+    flags.add('IOS_LAUNCH_STORYBOARD_MISSING:UILaunchStoryboardName/UILaunchScreen missing')
+  }
+  if (!plist.CFBundleIcons && !plist.CFBundleIconName && !plist.CFBundleIconFiles) {
+    flags.add('IOS_MISSING_BUNDLE_ICON:CFBundleIcons/CFBundleIconName missing')
+  }
+  if (Array.isArray(plist.UIRequiredDeviceCapabilities) && !plist.UIRequiredDeviceCapabilities.includes('arm64')) {
+    flags.add('IOS_REQUIRED_DEVICE_CAP_ARM64_MISSING:UIRequiredDeviceCapabilities missing arm64')
+  }
+  if (Array.isArray(plist.LSApplicationQueriesSchemes) && plist.LSApplicationQueriesSchemes.length > 50) {
+    flags.add(`IOS_LS_QUERY_SCHEMES_OVER_50:${plist.LSApplicationQueriesSchemes.length} schemes (>50)`)
+  }
+  if (ctx.manifestKeys.NSLocationAlwaysUsageDescription && !ctx.manifestKeys.NSLocationAlwaysAndWhenInUseUsageDescription) {
+    flags.add('IOS_LOCATION_ALWAYS_WITHOUT_WHEN_IN_USE:NSLocationAlwaysAndWhenInUseUsageDescription missing')
+  }
+  const hasBgFetch = ctx.backgroundModes.has('fetch') || ctx.backgroundModes.has('processing')
+  if (hasBgFetch && !Array.isArray(plist.BGTaskSchedulerPermittedIdentifiers)) {
+    flags.add('IOS_BACKGROUND_FETCH_WITHOUT_BG_SCHEDULER:BGTaskSchedulerPermittedIdentifiers missing')
+  }
+  const ats = plist.NSAppTransportSecurity
+  if (isPlistDict(ats)) {
+    if (ats.NSAllowsArbitraryLoadsInWebContent === true) {
+      flags.add('IOS_ATS_ALLOWS_IN_WEB_CONTENT:NSAllowsArbitraryLoadsInWebContent=true')
+    }
+    if (ats.NSAllowsLocalNetworking === true && !ctx.manifestKeys.NSLocalNetworkUsageDescription) {
+      flags.add('IOS_ATS_ALLOWS_LOCAL_NETWORKING_AUDIT:NSAllowsLocalNetworking=true without NSLocalNetworkUsageDescription')
+    }
+    if (isPlistDict(ats.NSExceptionDomains)) {
+      const insecureDomains: string[] = []
+      const weakTlsDomains: string[] = []
+      for (const [domain, cfg] of Object.entries(ats.NSExceptionDomains)) {
+        if (isPlistDict(cfg)) {
+          if (cfg.NSExceptionAllowsInsecureHTTPLoads === true || cfg.NSTemporaryExceptionAllowsInsecureHTTPLoads === true) {
+            insecureDomains.push(domain)
+          }
+          const minTls = String(cfg.NSExceptionMinimumTLSVersion || '')
+          if (minTls === 'TLSv1.0' || minTls === 'TLSv1.1') {
+            weakTlsDomains.push(`${domain}(${minTls})`)
+          }
+        }
+      }
+      if (insecureDomains.length > 0) {
+        flags.add(`IOS_ATS_EXCEPTION_DOMAINS_HTTP:${insecureDomains.slice(0, 5).join(', ')}`)
+      }
+      if (weakTlsDomains.length > 0) {
+        flags.add(`IOS_WEAK_TLS_MIN_VERSION:${weakTlsDomains.slice(0, 5).join(', ')}`)
+      }
+    }
+  }
+  const reservedSchemes = new Set(['http', 'https', 'tel', 'mailto', 'sms', 'facetime', 'maps'])
+  const badSchemes = Array.from(ctx.registeredUrlSchemes).filter((s) => reservedSchemes.has(s.toLowerCase()))
+  if (badSchemes.length > 0) {
+    flags.add(`IOS_SCHEME_DUPLICATE_OR_SYSTEM_CONFLICT:${badSchemes.join(', ')}`)
+  }
+  if (Array.isArray(plist.SKAdNetworkItems)) {
+    const invalidIds: string[] = []
+    for (const item of plist.SKAdNetworkItems) {
+      if (isPlistDict(item) && typeof item.SKAdNetworkIdentifier === 'string') {
+        const id = item.SKAdNetworkIdentifier.trim()
+        if (!/^[a-z0-9]{10}\.skadnetwork$/.test(id)) {
+          invalidIds.push(id)
+        }
+      }
+    }
+    if (invalidIds.length > 0) {
+      flags.add(`IOS_SKADNETWORK_IDS_DUPLICATE_OR_INVALID:${invalidIds.slice(0, 5).join(', ')}`)
+    }
+  }
+  const httpMatches = rawText.match(/http:\/\/(?!localhost|127\.0\.0\.1|schemas\.|www\.apple\.com|xml\.org|w3\.org)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}[^\s<"']*/g)
+  if (httpMatches && httpMatches.length > 0) {
+    flags.add(`IOS_HTTP_URL_IN_BINARY:${Array.from(new Set(httpMatches)).slice(0, 3).join(', ')}`)
+  }
+}
+
 const parseIpaFile = async (file: File): Promise<ParsedAppMetadata> => {
   const buffer = new Uint8Array(await file.arrayBuffer())
   const frameworkNames = new Set<string>()
   const signedFrameworks = new Set<string>()
   let hasPrivacyManifest = false
+  let appRootPrefix = ''
 
   const entries = unzipSync(buffer, {
     filter(entry) {
       const name = entry.name
+      const appMatch = name.match(/^(Payload\/[^/]+\.app\/)/)
+      if (appMatch && !appRootPrefix) {
+        appRootPrefix = appMatch[1]
+      }
       const fwMatch = name.match(/^Payload\/[^/]+\.app\/Frameworks\/([^/]+)\.framework\//)
       if (fwMatch) {
         frameworkNames.add(fwMatch[1])
@@ -105,6 +427,9 @@ const parseIpaFile = async (file: File): Promise<ParsedAppMetadata> => {
       }
       if (/^Payload\/[^/]+\.app\/PrivacyInfo\.xcprivacy$/i.test(name)) {
         hasPrivacyManifest = true
+        return true
+      }
+      if (/^Payload\/[^/]+\.app\/(?:Frameworks\/[^/]+\.framework|[^/]+\.bundle)\/PrivacyInfo\.xcprivacy$/i.test(name)) {
         return true
       }
       if (/^Payload\/[^/]+\.app\/Info\.plist$/i.test(name)) {
@@ -123,26 +448,42 @@ const parseIpaFile = async (file: File): Promise<ParsedAppMetadata> => {
     },
   })
 
-  let appIdentifier = 'com.unknown.iosapp'
-  let appVersion = '1.0.0'
-  let adMobAppId = ''
-  let hasConsentModeV2Keys = false
-  let facebookAutoLogAppEventsEnabled = false
-  let atsAllowsArbitraryLoads = false
-  let iosBuildSdkVersion = ''
-  let iosMinimumOsVersion = ''
+  const ctx = {
+    appIdentifier: 'com.unknown.iosapp',
+    appVersion: '1.0.0',
+    executableName: '',
+    adMobAppId: '',
+    hasConsentModeV2Keys: false,
+    facebookAutoLogAppEventsEnabled: false,
+    atsAllowsArbitraryLoads: false,
+    iosBuildSdkVersion: '',
+    iosMinimumOsVersion: '',
+    manifestKeys: {} as Record<string, string>,
+    skadnetworkIds: new Set<string>(),
+    backgroundModes: new Set<string>(),
+    querySchemes: new Set<string>(),
+    registeredUrlSchemes: new Set<string>(),
+    bonjourServices: new Set<string>(),
+  }
   const declaredRequiredReasonApis = new Set<string>()
-  const manifestKeys: Record<string, string> = {}
+  const detectedRequiredReasonApis = new Set<string>()
+  const missingPurposeStrings = new Set<string>()
   const entitlements: string[] = []
-  const skadnetworkIds = new Set<string>()
-  const backgroundModes = new Set<string>()
-  const querySchemes = new Set<string>()
-  const registeredUrlSchemes = new Set<string>()
-  const bonjourServices = new Set<string>()
   const detectedSecretTypes = new Set<string>()
   const devEndpoints = new Set<string>()
   const adTestModeIndicators = new Set<string>()
-  const rawDependencies: string[] = []
+  const detectedPrivateApiSymbols = new Set<string>()
+  const templateSpamIndicators = new Set<string>()
+  const rawDepSet = new Set<string>()
+  const binaryHygieneFlags = new Set<string>()
+
+  const allEntryNames = Object.keys(entries)
+  if (allEntryNames.some((n) => /\/Frameworks\/[^/]+\.framework\/Frameworks\//.test(n))) {
+    binaryHygieneFlags.add('IOS_DYNAMIC_FRAMEWORK_NESTED:Nested framework inside Frameworks/*.framework/Frameworks')
+  }
+  if (Array.from(frameworkNames).some((fw) => fw.startsWith('libswift'))) {
+    binaryHygieneFlags.add('IOS_MIN_SWIFT_OR_BITCODE_DYLIB_RPATH:Embedded libswift*.dylib found in Frameworks/')
+  }
 
   const infoPlistEntry = Object.keys(entries).find((k) => /^Payload\/[^/]+\.app\/Info\.plist$/i.test(k))
   if (infoPlistEntry) {
@@ -150,90 +491,97 @@ const parseIpaFile = async (file: File): Promise<ParsedAppMetadata> => {
     const text = extractPrintableStrings(rawBytes)
     scanSecretsAndDevEndpoints(text, 'Info.plist', detectedSecretTypes, devEndpoints)
     scanAdTestModeIndicators(text, 'Info.plist', adTestModeIndicators)
-    const isXml = text.includes('<plist')
 
-    if (isXml) {
-      appIdentifier = extractPlistStringValue(text, 'CFBundleIdentifier') || appIdentifier
-      appVersion = extractPlistStringValue(text, 'CFBundleShortVersionString') || appVersion
-      adMobAppId = extractPlistStringValue(text, 'GADApplicationIdentifier')
-      iosMinimumOsVersion = extractPlistStringValue(text, 'MinimumOSVersion')
+    const binaryPlist = parseBinaryPlist(rawBytes)
+    if (isPlistDict(binaryPlist)) {
+      applyBinaryInfoPlist(binaryPlist, ctx)
+      collectIosPlistHygieneFlags(binaryPlist, text, ctx, binaryHygieneFlags)
+    } else if (text.includes('<plist')) {
+      ctx.appIdentifier = extractPlistStringValue(text, 'CFBundleIdentifier') || ctx.appIdentifier
+      ctx.appVersion = extractPlistStringValue(text, 'CFBundleShortVersionString') || ctx.appVersion
+      ctx.executableName = extractPlistStringValue(text, 'CFBundleExecutable') || ctx.executableName
+      ctx.adMobAppId = extractPlistStringValue(text, 'GADApplicationIdentifier')
+      ctx.iosMinimumOsVersion = extractPlistStringValue(text, 'MinimumOSVersion')
       const dtPlatformVersion = extractPlistStringValue(text, 'DTPlatformVersion')
       const dtSdkName = extractPlistStringValue(text, 'DTSDKName')
       if (dtPlatformVersion) {
-        iosBuildSdkVersion = dtPlatformVersion
+        ctx.iosBuildSdkVersion = dtPlatformVersion
       } else if (dtSdkName) {
         const sdkVerMatch = dtSdkName.match(/([0-9]+\.[0-9]+)/)
-        if (sdkVerMatch) iosBuildSdkVersion = sdkVerMatch[1]
+        if (sdkVerMatch) ctx.iosBuildSdkVersion = sdkVerMatch[1]
       }
       const usageMatches = text.matchAll(/<key>(NS[A-Za-z]+UsageDescription)<\/key>\s*<string>([^<]*)<\/string>/g)
       for (const m of usageMatches) {
-        manifestKeys[m[1]] = m[2].trim()
+        ctx.manifestKeys[m[1]] = m[2].trim()
       }
-      atsAllowsArbitraryLoads = /<key>NSAllowsArbitraryLoads<\/key>\s*<true\s*\/>/.test(text)
-    } else {
-      const bundleGuess = text.match(/\b([a-zA-Z0-9-]+\.[a-zA-Z0-9-]+\.[a-zA-Z0-9.-]+)\b/)
-      if (bundleGuess) appIdentifier = bundleGuess[1]
-      const admobMatch = text.match(/ca-app-pub-[0-9]+~[0-9]+/)
-      if (admobMatch) adMobAppId = admobMatch[0]
-      const sdkNameGuess = text.match(/iphoneos([0-9]+\.[0-9]+)/i)
-      if (sdkNameGuess) iosBuildSdkVersion = sdkNameGuess[1]
-      if (text.includes('NSAllowsArbitraryLoads')) atsAllowsArbitraryLoads = true
-    }
-
-    if (text.includes('NSUserTrackingUsageDescription') && !manifestKeys.NSUserTrackingUsageDescription) {
-      manifestKeys.NSUserTrackingUsageDescription = 'detected'
-    }
-    if (text.includes('ITSAppUsesNonExemptEncryption')) {
-      manifestKeys.ITSAppUsesNonExemptEncryption = 'detected'
-    }
-    const attrEndpoint = extractPlistStringValue(text, 'NSAdvertisingAttributionReportEndpoint')
-    if (attrEndpoint) {
-      manifestKeys.NSAdvertisingAttributionReportEndpoint = attrEndpoint
-    }
-    if (text.includes('FacebookAutoLogAppEventsEnabled')) {
-      facebookAutoLogAppEventsEnabled = !text.includes('<key>FacebookAutoLogAppEventsEnabled</key>\n\t<false/>')
-    }
-    hasConsentModeV2Keys = CONSENT_V2_IOS_KEYS.every((k) => text.includes(k))
-
-    for (const mode of ['location', 'audio', 'voip', 'bluetooth-central']) {
-      if (text.includes('UIBackgroundModes') && text.includes(mode)) backgroundModes.add(mode)
-    }
-    for (const scheme of ['alipay', 'weixin', 'wechat', 'paypal', 'venmo']) {
-      if (text.includes('LSApplicationQueriesSchemes') && text.toLowerCase().includes(scheme)) {
-        querySchemes.add(scheme)
+      ctx.atsAllowsArbitraryLoads = /<key>NSAllowsArbitraryLoads<\/key>\s*<true\s*\/>/.test(text)
+      if (text.includes('ITSAppUsesNonExemptEncryption')) {
+        ctx.manifestKeys.ITSAppUsesNonExemptEncryption = 'detected'
       }
-    }
-
-    const skanMatches = text.matchAll(/([a-z0-9]{10}\.skadnetwork)/gi)
-    for (const m of skanMatches) {
-      skadnetworkIds.add(m[1].toLowerCase())
-    }
-    const urlSchemesBlocks = text.matchAll(/<key>CFBundleURLSchemes<\/key>\s*<array>([\s\S]*?)<\/array>/gi)
-    for (const blk of urlSchemesBlocks) {
-      const schemeItems = blk[1].matchAll(/<string>([^<]+)<\/string>/gi)
-      for (const sm of schemeItems) {
-        const s = sm[1].trim()
-        if (s) registeredUrlSchemes.add(s)
+      const attrEndpoint = extractPlistStringValue(text, 'NSAdvertisingAttributionReportEndpoint')
+      if (attrEndpoint) {
+        ctx.manifestKeys.NSAdvertisingAttributionReportEndpoint = attrEndpoint
       }
-    }
-    const bonjourBlocks = text.matchAll(/<key>NSBonjourServices<\/key>\s*<array>([\s\S]*?)<\/array>/gi)
-    for (const blk of bonjourBlocks) {
-      const items = blk[1].matchAll(/<string>([^<]+)<\/string>/gi)
-      for (const im of items) {
-        const b = im[1].trim()
-        if (b) bonjourServices.add(b)
+      if (text.includes('FacebookAutoLogAppEventsEnabled')) {
+        ctx.facebookAutoLogAppEventsEnabled = !/<key>FacebookAutoLogAppEventsEnabled<\/key>\s*<false\s*\/>/.test(text)
+      }
+      ctx.hasConsentModeV2Keys = CONSENT_V2_IOS_KEYS.every((k) => text.includes(k))
+      for (const mode of ['location', 'audio', 'voip', 'bluetooth-central']) {
+        if (text.includes('UIBackgroundModes') && text.includes(mode)) ctx.backgroundModes.add(mode)
+      }
+      for (const scheme of ['alipay', 'weixin', 'wechat', 'paypal', 'venmo']) {
+        if (text.includes('LSApplicationQueriesSchemes') && text.toLowerCase().includes(scheme)) {
+          ctx.querySchemes.add(scheme)
+        }
+      }
+      for (const m of text.matchAll(/([a-z0-9]{10}\.skadnetwork)/gi)) {
+        ctx.skadnetworkIds.add(m[1].toLowerCase())
+      }
+      for (const blk of text.matchAll(/<key>CFBundleURLSchemes<\/key>\s*<array>([\s\S]*?)<\/array>/gi)) {
+        for (const sm of blk[1].matchAll(/<string>([^<]+)<\/string>/gi)) {
+          if (sm[1].trim()) ctx.registeredUrlSchemes.add(sm[1].trim())
+        }
+      }
+      for (const blk of text.matchAll(/<key>NSBonjourServices<\/key>\s*<array>([\s\S]*?)<\/array>/gi)) {
+        for (const im of blk[1].matchAll(/<string>([^<]+)<\/string>/gi)) {
+          if (im[1].trim()) ctx.bonjourServices.add(im[1].trim())
+        }
       }
     }
   }
 
-  const privacyEntry = Object.keys(entries).find((k) =>
-    /^Payload\/[^/]+\.app\/PrivacyInfo\.xcprivacy$/i.test(k)
+  const privacyEntries = Object.keys(entries).filter((k) =>
+    /^Payload\/[^/]+\.app\/(?:(?:Frameworks\/[^/]+\.framework|[^/]+\.bundle)\/)?PrivacyInfo\.xcprivacy$/i.test(k)
   )
-  if (privacyEntry) {
-    const privText = extractPrintableStrings(entries[privacyEntry])
-    const apiMatches = privText.matchAll(/\b(NSPrivacyAccessedAPICategory[A-Za-z]+)\b/g)
-    for (const m of apiMatches) {
-      declaredRequiredReasonApis.add(m[1])
+  for (const privacyEntry of privacyEntries) {
+    const privBytes = entries[privacyEntry]
+    const privPlist = parseBinaryPlist(privBytes)
+    if (isPlistDict(privPlist)) {
+      if (Array.isArray(privPlist.NSPrivacyAccessedAPITypes)) {
+        for (const item of privPlist.NSPrivacyAccessedAPITypes) {
+          if (isPlistDict(item) && typeof item.NSPrivacyAccessedAPIType === 'string') {
+            declaredRequiredReasonApis.add(item.NSPrivacyAccessedAPIType.trim())
+          }
+        }
+      }
+      if (/^Payload\/[^/]+\.app\/PrivacyInfo\.xcprivacy$/i.test(privacyEntry)) {
+        const trackingDomains = Array.isArray(privPlist.NSPrivacyTrackingDomains) ? privPlist.NSPrivacyTrackingDomains : []
+        if (privPlist.NSPrivacyTracking === true && trackingDomains.length === 0) {
+          binaryHygieneFlags.add('IOS_TRACKING_DOMAINS_MISSING:NSPrivacyTracking=true but NSPrivacyTrackingDomains is empty')
+        }
+        if (privPlist.NSPrivacyTracking === false) {
+          binaryHygieneFlags.add('IOS_PRIVACY_MANIFEST_TRACKING_CONSISTENCY:NSPrivacyTracking=false')
+        }
+        const collectedTypes = Array.isArray(privPlist.NSPrivacyCollectedDataTypes) ? privPlist.NSPrivacyCollectedDataTypes : []
+        if (collectedTypes.length === 0) {
+          binaryHygieneFlags.add('IOS_COLLECTED_DATA_TYPES_EMPTY:NSPrivacyCollectedDataTypes is empty')
+        }
+      }
+    } else {
+      const privText = extractPrintableStrings(privBytes)
+      for (const m of privText.matchAll(/\b(NSPrivacyAccessedAPICategory[A-Za-z]+)\b/g)) {
+        declaredRequiredReasonApis.add(m[1])
+      }
     }
   }
 
@@ -245,8 +593,26 @@ const parseIpaFile = async (file: File): Promise<ParsedAppMetadata> => {
     if (provText.includes('com.apple.developer.applesignin')) {
       entitlements.push('com.apple.developer.applesignin')
     }
+    if (provText.includes('com.apple.developer.storekit.external-purchase-link')) {
+      entitlements.push('com.apple.developer.storekit.external-purchase-link')
+    }
     if (provText.includes('com.apple.developer.storekit.external-purchase')) {
       entitlements.push('com.apple.developer.storekit.external-purchase')
+    }
+    if (/<key>get-task-allow<\/key>\s*<true\s*\/>/.test(provText)) {
+      binaryHygieneFlags.add('IOS_GET_TASK_ALLOW_DEBUG:get-task-allow=true in embedded.mobileprovision')
+    }
+    if (/<key>aps-environment<\/key>\s*<string>development<\/string>/i.test(provText)) {
+      binaryHygieneFlags.add('IOS_APS_ENV_DEVELOPMENT:aps-environment=development')
+    }
+    if (provText.includes('<key>ProvisionedDevices</key>')) {
+      binaryHygieneFlags.add('IOS_EMBEDDED_MOBILEPROVISION_DEV_CERT:ProvisionedDevices present (Ad-Hoc/Development profile)')
+    }
+    if (provText.includes('com.apple.developer.icloud-services') && !provText.includes('com.apple.developer.icloud-container-identifiers')) {
+      binaryHygieneFlags.add('IOS_ENTITLEMENT_ICLOUD_WITHOUT_CONTAINER:icloud-services without icloud-container-identifiers')
+    }
+    if (/applinks:https?:\/\//i.test(provText)) {
+      binaryHygieneFlags.add('IOS_UNIVERSAL_LINK_ASSOCIATED_DOMAINS_FORMAT:associated-domains contains protocol prefix (applinks:https://)')
     }
   }
 
@@ -254,18 +620,61 @@ const parseIpaFile = async (file: File): Promise<ParsedAppMetadata> => {
     const fwPlistKey = Object.keys(entries).find((k) => k.endsWith(`/Frameworks/${fw}.framework/Info.plist`))
     let ver = ''
     if (fwPlistKey) {
-      const fwText = extractPrintableStrings(entries[fwPlistKey])
-      ver = extractPlistStringValue(fwText, 'CFBundleShortVersionString')
+      const fwBytes = entries[fwPlistKey]
+      const fwPlist = parseBinaryPlist(fwBytes)
+      if (isPlistDict(fwPlist) && typeof fwPlist.CFBundleShortVersionString === 'string') {
+        ver = fwPlist.CFBundleShortVersionString.trim()
+      } else {
+        ver = extractPlistStringValue(extractPrintableStrings(fwBytes), 'CFBundleShortVersionString')
+      }
     }
-    rawDependencies.push(ver ? `${fw}:${ver}` : fw)
+    rawDepSet.add(ver ? `${fw}:${ver}` : fw)
   }
 
+  let usesStoreKit1 = false
+  let isWebViewWrapper = false
+  if (appRootPrefix && ctx.executableName) {
+    const execPath = `${appRootPrefix}${ctx.executableName}`
+    const execEntries = unzipSync(buffer, {
+      filter(entry) {
+        return entry.name === execPath && entry.originalSize <= MAX_IOS_BINARY_SCAN_BYTES
+      },
+    })
+    const execBytes = execEntries[execPath]
+    if (execBytes) {
+      const binSignals = scanIosMainBinary(
+        execBytes,
+        ctx.manifestKeys,
+        rawDepSet,
+        detectedPrivateApiSymbols,
+        templateSpamIndicators,
+        detectedRequiredReasonApis,
+        missingPurposeStrings
+      )
+      usesStoreKit1 = binSignals.usesStoreKit1
+      isWebViewWrapper = binSignals.isWebViewWrapper
+      if (detectedPrivateApiSymbols.has('UIWebView')) {
+        binaryHygieneFlags.add('IOS_UIWEBVIEW_REMNANT:UIWebView symbol detected in main binary (ITMS-90809)')
+      }
+      const binStr = strFromU8(execBytes, true)
+      if (binStr.includes('__LLVM') || binStr.includes('__bitcode')) {
+        binaryHygieneFlags.add('IOS_BITCODE_REMNANT:__LLVM/__bitcode Mach-O segment detected')
+      }
+      if (binStr.includes('iphonesimulator') || binStr.includes('iOS-Simulator')) {
+        binaryHygieneFlags.add('IOS_SIMULATOR_ARCH_SLICE:iOS Simulator slice marker detected (ITMS-90087)')
+      }
+    }
+  }
+
+  const rawDependencies = Array.from(rawDepSet)
   const summary = [
     `平台：iOS (.ipa)`,
-    `包名：${appIdentifier}`,
+    `包名：${ctx.appIdentifier}`,
+    `版本：${ctx.appVersion}`,
+    ...(ctx.iosBuildSdkVersion ? [`iOS SDK：${ctx.iosBuildSdkVersion}`] : []),
     `隐私清单：${hasPrivacyManifest ? '已包含' : '缺失'}`,
-    `识别框架：${rawDependencies.length} 个`,
-    `SKAN ID：${skadnetworkIds.size} 个`,
+    `识别框架/SDK：${rawDependencies.length} 个`,
+    `SKAN ID：${ctx.skadnetworkIds.size} 个`,
   ]
 
   const unsignedSdkFrameworks = Array.from(frameworkNames).filter(
@@ -274,7 +683,6 @@ const parseIpaFile = async (file: File): Promise<ParsedAppMetadata> => {
   let iosIconHasAlphaChannel = false
   for (const [entryName, entryBytes] of Object.entries(entries)) {
     if (/^Payload\/[^/]+\.app\/AppIcon[^/]*\.png$/i.test(entryName) && entryBytes.length >= 26) {
-      // PNG magic + IHDR colorType byte at offset 25: 4 (Grayscale+Alpha) or 6 (RGBA)
       const isPng =
         entryBytes[0] === 0x89 &&
         entryBytes[1] === 0x50 &&
@@ -291,35 +699,43 @@ const parseIpaFile = async (file: File): Promise<ParsedAppMetadata> => {
     fileName: file.name,
     platform: 'ios',
     inputMode: 'binary',
-    appIdentifier,
-    appVersion,
+    appIdentifier: ctx.appIdentifier,
+    appVersion: ctx.appVersion,
     hasPrivacyManifest,
-    manifestKeys,
+    manifestKeys: ctx.manifestKeys,
     entitlements,
-    skadnetworkIds: Array.from(skadnetworkIds),
+    skadnetworkIds: Array.from(ctx.skadnetworkIds),
     rawDependencies,
-    adMobAppId,
-    hasConsentModeV2Keys,
-    facebookAutoLogAppEventsEnabled,
+    adMobAppId: ctx.adMobAppId,
+    hasConsentModeV2Keys: ctx.hasConsentModeV2Keys,
+    facebookAutoLogAppEventsEnabled: ctx.facebookAutoLogAppEventsEnabled,
     permissions: [],
     debuggable: false,
     usesCleartextTraffic: false,
     allowBackup: false,
     nativeAbis: [],
     hasNativeSoLibs: false,
-    atsAllowsArbitraryLoads,
-    backgroundModes: Array.from(backgroundModes),
-    querySchemes: Array.from(querySchemes),
-    iosBuildSdkVersion: iosBuildSdkVersion || undefined,
-    iosMinimumOsVersion: iosMinimumOsVersion || undefined,
+    atsAllowsArbitraryLoads: ctx.atsAllowsArbitraryLoads,
+    backgroundModes: Array.from(ctx.backgroundModes),
+    querySchemes: Array.from(ctx.querySchemes),
+    iosBuildSdkVersion: ctx.iosBuildSdkVersion || undefined,
+    iosMinimumOsVersion: ctx.iosMinimumOsVersion || undefined,
     declaredRequiredReasonApis: Array.from(declaredRequiredReasonApis),
-    registeredUrlSchemes: Array.from(registeredUrlSchemes),
+    detectedRequiredReasonApis: Array.from(detectedRequiredReasonApis),
+    missingPurposeStrings: Array.from(missingPurposeStrings),
+    registeredUrlSchemes: Array.from(ctx.registeredUrlSchemes),
     unsignedSdkFrameworks,
-    bonjourServices: Array.from(bonjourServices),
+    bonjourServices: Array.from(ctx.bonjourServices),
     detectedSecretTypes: Array.from(detectedSecretTypes),
     devEndpoints: Array.from(devEndpoints),
     adTestModeIndicators: Array.from(adTestModeIndicators),
+    detectedPrivateApiSymbols: Array.from(detectedPrivateApiSymbols),
+    templateSpamIndicators: Array.from(templateSpamIndicators),
+    usesStoreKit1,
+    isWebViewWrapper,
     iosIconHasAlphaChannel,
+    binaryHygieneFlags: Array.from(binaryHygieneFlags),
+    packageSizeBytes: file.size,
     autoSummary: summary,
   }
 }
@@ -344,28 +760,39 @@ const isIgnoredAndroidBaseDep = (dep: string): boolean => {
   return IGNORED_ANDROID_BASE_PREFIXES.some((prefix) => lower.startsWith(prefix))
 }
 
-interface ParsedAxmlData {
-  packageName?: string
-  versionName?: string
-  targetSdkVersion?: number
-  debuggable: boolean
-  usesCleartextTraffic: boolean
-  allowBackup: boolean
-  permissions: string[]
-  metaData: Record<string, string | boolean | number>
-  componentNames: string[]
-  unprotectedExportedComponents: string[]
-  registeredUrlSchemes: string[]
-  appLinkHosts: string[]
-  unverifiedHttpLinkHosts: string[]
-  foregroundServiceTypes: string[]
-  locksOrientationOrNonResizable: boolean
+/** 检查 APK/AAB ZIP 容器中未压缩存储的 arm64-v8a .so 文件数据偏移是否满足 16 KB 对齐（zipalign -P 16）。 */
+const findUnaligned16KbZipSoEntries = (zipBytes: Uint8Array): string[] => {
+  const unaligned: string[] = []
+  if (zipBytes.length < 30) return unaligned
+  const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength)
+  let pos = 0
+  while (pos + 30 <= zipBytes.length) {
+    const sig = view.getUint32(pos, true)
+    if (sig !== 0x04034b50) break
+    const method = view.getUint16(pos + 8, true)
+    const compSize = view.getUint32(pos + 18, true)
+    const nameLen = view.getUint16(pos + 26, true)
+    const extraLen = view.getUint16(pos + 28, true)
+    const dataOffset = pos + 30 + nameLen + extraLen
+    if (dataOffset > zipBytes.length) break
+    const name = strFromU8(zipBytes.subarray(pos + 30, pos + 30 + nameLen))
+    if (method === 0 && /^(?:base\/)?lib\/arm64-v8a\/[^/]+\.so$/i.test(name)) {
+      if (dataOffset % 16384 !== 0) {
+        const shortName = name.replace(/^base\/lib\//i, '').replace(/^lib\//i, '')
+        unaligned.push(`${shortName} (zip-offset unaligned)`)
+      }
+    }
+    if (compSize === 0 && (view.getUint16(pos + 6, true) & 0x08) !== 0) {
+      break
+    }
+    pos = dataOffset + compSize
+  }
+  return unaligned
 }
 
 /** 解析 64 位 ELF .so 的 PT_LOAD Program Header，确认所有 LOAD 段是否满足 16 KB (16384) 页对齐。 */
 const isElf64Aligned16Kb = (bytes: Uint8Array): boolean => {
   if (bytes.length < 64) return true
-  // ELF magic: 0x7F 'E' 'L' 'F', class=2 (64-bit), data=1 (little-endian)
   if (bytes[0] !== 0x7f || bytes[1] !== 0x45 || bytes[2] !== 0x4c || bytes[3] !== 0x46) return true
   if (bytes[4] !== 2 || bytes[5] !== 1) return true
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -378,7 +805,6 @@ const isElf64Aligned16Kb = (bytes: Uint8Array): boolean => {
     const off = phoff + i * phentsize
     const pType = view.getUint32(off, true)
     if (pType === 1) {
-      // PT_LOAD: p_align is uint64 at offset +48
       const pAlignLow = view.getUint32(off + 48, true)
       const pAlignHigh = view.getUint32(off + 52, true)
       if (pAlignHigh === 0 && pAlignLow > 0 && pAlignLow < 16384) {
@@ -399,6 +825,12 @@ const scanSecretsAndDevEndpoints = (
   if (/sk_live_[0-9a-zA-Z]{20,}/.test(text)) {
     secrets.add(`STRIPE_LIVE_KEY (${sourceLabel})`)
   }
+  if (/pk_test_[0-9a-zA-Z]{20,}/.test(text)) {
+    secrets.add(`STRIPE_TEST_PUBLISHABLE_KEY (${sourceLabel})`)
+  }
+  if (/\btest_[0-9A-Z]{28,}\b/.test(text) && /adyen/i.test(text)) {
+    secrets.add(`ADYEN_TEST_CLIENT_KEY (${sourceLabel})`)
+  }
   if (/\bsk-(?:proj-)?[0-9a-zA-Z_-]{32,}\b/.test(text)) {
     secrets.add(`OPENAI_API_KEY (${sourceLabel})`)
   }
@@ -408,7 +840,9 @@ const scanSecretsAndDevEndpoints = (
   if (/-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/.test(text)) {
     secrets.add(`PRIVATE_KEY_PEM (${sourceLabel})`)
   }
-  const devMatches = text.matchAll(/https?:\/\/(?:localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})(?::\d+)?/gi)
+  const devMatches = text.matchAll(
+    /https?:\/\/(?:localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})(?::\d+)?/gi
+  )
   for (const m of devMatches) {
     if (devEndpoints.size < 5) {
       devEndpoints.add(`${m[0]} (${sourceLabel})`)
@@ -434,14 +868,14 @@ const scanAdTestModeIndicators = (
 }
 
 /** 标准 Android 二进制 AXML (ResXMLTree) 精确解析器，零正则猜测。 */
-const parseBinaryAxml = (bytes: Uint8Array): ParsedAxmlData | null => {
+const parseBinaryAxml = (bytes: Uint8Array): ParsedAndroidManifestData | null => {
   if (bytes.length < 16) return null
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const fileType = view.getUint16(0, true)
   if (fileType !== 0x0003) return null // 非标准 AXML（例如 AAB Protobuf）
 
   const strings: string[] = []
-  const result: ParsedAxmlData = {
+  const result: ParsedAndroidManifestData = {
     debuggable: false,
     usesCleartextTraffic: false,
     allowBackup: false,
@@ -453,12 +887,22 @@ const parseBinaryAxml = (bytes: Uint8Array): ParsedAxmlData | null => {
     appLinkHosts: [],
     unverifiedHttpLinkHosts: [],
     foregroundServiceTypes: [],
+    hasServiceMissingFgsType: false,
     locksOrientationOrNonResizable: false,
   }
   let inIntentFilter = false
   let intentAutoVerify = false
   let intentSchemes: string[] = []
   let intentHosts: string[] = []
+  let intentHasMain = false
+  let intentHasLauncher = false
+  let currentComp: {
+    tag: string
+    name: string
+    exported: boolean
+    hasPermission: boolean
+    isLauncher: boolean
+  } | null = null
 
   let pos = 8
   while (pos + 8 <= bytes.length) {
@@ -563,9 +1007,12 @@ const parseBinaryAxml = (bytes: Uint8Array): ParsedAxmlData | null => {
         }
         if (typeof attrs.name === 'string') {
           result.componentNames.push(attrs.name)
-          const isMainLauncher = /mainactivity|launcher|splash/i.test(attrs.name)
-          if (attrs.exported === true && !attrs.permission && !isMainLauncher) {
-            result.unprotectedExportedComponents.push(`${tag}:${attrs.name}`)
+          currentComp = {
+            tag,
+            name: attrs.name,
+            exported: attrs.exported === true,
+            hasPermission: Boolean(attrs.permission),
+            isLauncher: false,
           }
         }
       } else if (tag === 'intent-filter') {
@@ -573,6 +1020,12 @@ const parseBinaryAxml = (bytes: Uint8Array): ParsedAxmlData | null => {
         intentAutoVerify = attrs.autoVerify === true
         intentSchemes = []
         intentHosts = []
+        intentHasMain = false
+        intentHasLauncher = false
+      } else if (tag === 'action' && inIntentFilter) {
+        if (attrs.name === 'android.intent.action.MAIN') intentHasMain = true
+      } else if (tag === 'category' && inIntentFilter) {
+        if (attrs.name === 'android.intent.category.LAUNCHER') intentHasLauncher = true
       } else if (tag === 'data' && inIntentFilter) {
         if (typeof attrs.scheme === 'string' && attrs.scheme.trim()) {
           intentSchemes.push(attrs.scheme.trim())
@@ -586,6 +1039,9 @@ const parseBinaryAxml = (bytes: Uint8Array): ParsedAxmlData | null => {
       const nameIdx = view.getUint32(pos + 20, true)
       const endTag = nameIdx < strings.length ? strings[nameIdx] : ''
       if (endTag === 'intent-filter' && inIntentFilter) {
+        if (intentHasMain && intentHasLauncher && currentComp) {
+          currentComp.isLauncher = true
+        }
         const standardSchemes = new Set(['http', 'https', 'file', 'content', 'geo', 'tel', 'mailto', 'sms', 'smsto'])
         let hasHttps = false
         for (const s of intentSchemes) {
@@ -607,10 +1063,24 @@ const parseBinaryAxml = (bytes: Uint8Array): ParsedAxmlData | null => {
           }
         }
         inIntentFilter = false
+      } else if (
+        currentComp &&
+        (endTag === 'activity' || endTag === 'service' || endTag === 'provider' || endTag === 'receiver') &&
+        endTag === currentComp.tag
+      ) {
+        if (currentComp.exported && !currentComp.hasPermission && !currentComp.isLauncher) {
+          result.unprotectedExportedComponents.push(`${currentComp.tag}:${currentComp.name}`)
+        }
+        currentComp = null
       }
     }
 
     pos += chunkSize
+  }
+
+  const hasFgsPerm = result.permissions.some((p) => p === 'android.permission.FOREGROUND_SERVICE')
+  if (hasFgsPerm && result.foregroundServiceTypes.length === 0) {
+    result.hasServiceMissingFgsType = true
   }
 
   return result
@@ -641,9 +1111,13 @@ const collectAndroidFromZipBytes = (
     appLinkHosts: Set<string>
     unverifiedHttpLinkHosts: Set<string>
     foregroundServiceTypes: Set<string>
+    hasServiceMissingFgsType: boolean
     usesDeprecatedSafetyNet: boolean
     locksOrientationOrNonResizable: boolean
     adTestModeIndicators: Set<string>
+    asiSecurityFindings: Set<string>
+    templateSpamIndicators: Set<string>
+    binaryHygieneFlags: Set<string>
   }
 ) => {
   const nestedApks: string[] = []
@@ -664,10 +1138,16 @@ const collectAndroidFromZipBytes = (
       if (name === 'AndroidManifest.xml' || name === 'base/manifest/AndroidManifest.xml') {
         return true
       }
+      if ((name === 'classes.dex' || name === 'base/dex/classes.dex') && entry.originalSize <= 20 * 1024 * 1024) {
+        return true
+      }
       if (/^META-INF\/[^/]+\.(?:version|rsa|dsa|ec)$/i.test(name) || /^base\/root\/META-INF\/[^/]+\.version$/i.test(name)) {
         return true
       }
       if (/^(?:base\/)?assets\/.+\.(?:json|properties|txt|plist|env)$/i.test(name) && entry.originalSize <= 512 * 1024) {
+        return true
+      }
+      if (/network_security_config\.xml$/i.test(name) && entry.originalSize <= 256 * 1024) {
         return true
       }
       return false
@@ -708,15 +1188,46 @@ const collectAndroidFromZipBytes = (
       const assetText = strFromU8(bytes, true)
       scanSecretsAndDevEndpoints(assetText, name, state.detectedSecretTypes, state.devEndpoints)
       scanAdTestModeIndicators(assetText, name, state.adTestModeIndicators)
+      if (/AES\/ECB/i.test(assetText)) state.asiSecurityFindings.add(`Weak Crypto AES/ECB (${name})`)
+      if (/setAllowFileAccessFromFileURLs\s*\(\s*true\s*\)/i.test(assetText)) {
+        state.asiSecurityFindings.add(`WebView FileAccessFromFileURLs (${name})`)
+      }
+    } else if (name === 'classes.dex' || name === 'base/dex/classes.dex') {
+      const dexText = strFromU8(bytes, true)
+      if (dexText.includes('AES/ECB/')) {
+        state.asiSecurityFindings.add(`Weak Crypto AES/ECB (${name})`)
+      }
+      if (dexText.includes('AllowAllHostnameVerifier') || dexText.includes('ALLOW_ALL_HOSTNAME_VERIFIER')) {
+        state.asiSecurityFindings.add(`Insecure HostnameVerifier (${name})`)
+      }
+      if (dexText.includes('setAllowUniversalAccessFromFileURLs')) {
+        state.asiSecurityFindings.add(`WebView UniversalAccessFromFileURLs (${name})`)
+      }
+      if (dexText.includes('SslErrorHandler') && dexText.includes('onReceivedSslError') && dexText.includes('proceed')) {
+        state.asiSecurityFindings.add(`WebView SslErrorHandler.proceed SSL Bypass (${name})`)
+      }
+      if (dexText.includes('Ldalvik/system/DexClassLoader;')) {
+        state.asiSecurityFindings.add(`Dynamic Code Loading DexClassLoader (${name})`)
+      }
+      if (dexText.includes('ZipInputStream') && dexText.includes('getNextEntry') && !dexText.includes('getCanonicalPath')) {
+        state.asiSecurityFindings.add(`Potential Zip Path Traversal / Zip Slip (${name})`)
+      }
+      if (/webviewgold|appmysite|gonative/i.test(dexText)) {
+        state.templateSpamIndicators.add(`commercial webview template signature (${name})`)
+      }
     }
   })
+
+  for (const zipUnaligned of findUnaligned16KbZipSoEntries(zipBytes)) {
+    state.unaligned16KbSoLibs.add(zipUnaligned)
+  }
 
   const manifestKey = Object.keys(entries).find(
     (k) => k === 'AndroidManifest.xml' || k === 'base/manifest/AndroidManifest.xml'
   )
   if (manifestKey) {
     const manifestBytes = entries[manifestKey]
-    const axml = parseBinaryAxml(manifestBytes)
+    const axml = parseBinaryAxml(manifestBytes) || parseAabProtobufManifest(manifestBytes)
 
     if (axml) {
       if (axml.packageName) state.appIdentifier = axml.packageName
@@ -742,6 +1253,9 @@ const collectAndroidFromZipBytes = (
       }
       for (const fgs of axml.foregroundServiceTypes) {
         state.foregroundServiceTypes.add(fgs)
+      }
+      if (axml.hasServiceMissingFgsType) {
+        state.hasServiceMissingFgsType = true
       }
       if (axml.locksOrientationOrNonResizable) {
         state.locksOrientationOrNonResizable = true
@@ -827,6 +1341,37 @@ const collectAndroidFromZipBytes = (
       'im.zego.',
       'com.braze.',
       'io.intercom.android.',
+      'com.tiktok.appevents.',
+      'com.amazon.device.ads.',
+      'com.snapchat.kit.sdk.',
+      'io.bidmachine.',
+      'net.pubnative.lite.sdk.',
+      'com.five_corp.ad.',
+      'com.yandex.mobile.ads.',
+      'com.kwai.network.',
+      'com.twitter.sdk.android.',
+      'com.reddit.ads.',
+      'com.pinterest.android.',
+      'com.kakao.adfit.',
+      'com.huawei.hms.ads.',
+      'com.bytedance.sdk.openadsdk.',
+      'com.clerk.',
+      'com.facebook.login.',
+      'com.google.android.gms.ads.admanager.',
+      'com.google.android.gms.auth.api.signin.',
+      'com.ironsource.mediationsdk.',
+      'com.lemonsqueezy.',
+      'com.paypal.android.',
+      'com.tiktok.TikTokBusinessSdk',
+      'io.github.jan.supabase.',
+      'io.sentry.android.',
+      'com.adyen.checkout.',
+      'com.airwallex.android.',
+      'com.razorpay.',
+      'com.mercadopago.android.',
+      'com.checkout.',
+      'sqip.',
+      'com.klarna.mobile.',
     ]
     for (const prefix of knownPrefixes) {
       if (text.includes(prefix)) {
@@ -844,6 +1389,52 @@ const collectAndroidFromZipBytes = (
       const providerPkgMatch = text.match(/([a-z][a-z0-9_]*\.[a-z][a-z0-9_.]*)\.(?:firebaseinitprovider|FacebookInitProvider|applovininitprovider)/i)
       if (providerPkgMatch) {
         state.appIdentifier = providerPkgMatch[1]
+      }
+    }
+    if (text.includes('testOnly')) {
+      state.binaryHygieneFlags.add('ANDROID_TEST_ONLY_ENABLED:android:testOnly attribute detected')
+    }
+    if (text.includes('requestLegacyExternalStorage')) {
+      state.binaryHygieneFlags.add('ANDROID_REQUEST_LEGACY_EXTERNAL_STORAGE:android:requestLegacyExternalStorage detected')
+    }
+    if (text.includes('largeHeap')) {
+      state.binaryHygieneFlags.add('ANDROID_LARGE_HEAP_ENABLED:android:largeHeap detected')
+    }
+    if (text.includes('sharedUserId')) {
+      state.binaryHygieneFlags.add('ANDROID_SHARED_USER_ID_DEPRECATED:android:sharedUserId deprecated in API 29')
+    }
+    if (state.allowBackup && !text.includes('dataExtractionRules') && !text.includes('fullBackupContent')) {
+      state.binaryHygieneFlags.add('ANDROID_BACKUP_WITHOUT_EXTRACTION_RULES:allowBackup=true without dataExtractionRules/fullBackupContent')
+    }
+    if (state.allowBackup) {
+      state.binaryHygieneFlags.add('ANDROID_BACKUP_WITH_SENSITIVE_SDK:allowBackup=true')
+    }
+    const hasHardwarePerm =
+      permissions.has('android.permission.CAMERA') ||
+      permissions.has('android.permission.CALL_PHONE') ||
+      permissions.has('android.permission.SEND_SMS')
+    if (hasHardwarePerm && !text.includes('uses-feature')) {
+      state.binaryHygieneFlags.add('ANDROID_USES_FEATURE_REQUIRED_IMPLICIT:Hardware permission declared without explicit uses-feature required=false')
+    }
+    const httpMatches = text.match(/http:\/\/(?!schemas\.android\.com|localhost|127\.0\.0\.1|www\.w3\.org)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}[^\s<"']*/g)
+    if (httpMatches && httpMatches.length > 0) {
+      state.binaryHygieneFlags.add(`ANDROID_CLEARTEXT_HTTP_URL_IN_DEX:${Array.from(new Set(httpMatches)).slice(0, 3).join(', ')}`)
+    }
+  }
+  for (const [entryName, entryBytes] of Object.entries(entries)) {
+    if (/network_security_config\.xml$/i.test(entryName)) {
+      const nscText = extractPrintableStrings(entryBytes)
+      if (nscText.includes('user') && nscText.includes('certificates')) {
+        state.binaryHygieneFlags.add(`ANDROID_NETSEC_TRUSTS_USER_CA:${entryName} trusts user-installed CA certificates`)
+      }
+      if (nscText.includes('cleartextTrafficPermitted')) {
+        state.binaryHygieneFlags.add(`ANDROID_NETSEC_CLEARTEXT_PERMITTED:${entryName} permits cleartext traffic`)
+      }
+    }
+    if (entryName.endsWith('.so') && entryBytes.length > 64) {
+      const tailSample = strFromU8(entryBytes.subarray(Math.max(0, entryBytes.length - 8192)), true)
+      if (tailSample.includes('.debug_info')) {
+        state.binaryHygieneFlags.add(`ANDROID_UNCOMPRESSED_NATIVE_DEBUG_SYMBOLS:${entryName}`)
       }
     }
   }
@@ -874,14 +1465,36 @@ const parseAndroidArchive = async (file: File): Promise<ParsedAppMetadata> => {
     appLinkHosts: new Set<string>(),
     unverifiedHttpLinkHosts: new Set<string>(),
     foregroundServiceTypes: new Set<string>(),
+    hasServiceMissingFgsType: false,
     usesDeprecatedSafetyNet: false,
     locksOrientationOrNonResizable: false,
     adTestModeIndicators: new Set<string>(),
+    asiSecurityFindings: new Set<string>(),
+    templateSpamIndicators: new Set<string>(),
+    binaryHygieneFlags: new Set<string>(),
   }
 
   collectAndroidFromZipBytes(buffer, rawDependencies, permissions, nativeAbis, state)
 
   const ext = file.name.toLowerCase().endsWith('.aab') ? '.aab' : '.apk'
+  if (ext === '.apk') {
+    const tailStr = strFromU8(buffer.subarray(Math.max(0, buffer.length - 65536)), true)
+    if (!tailStr.includes('APK Sig Block 42')) {
+      state.binaryHygieneFlags.add('ANDROID_APK_SIGNATURE_V2_MISSING:APK Signature Scheme v2/v3 block not found')
+    }
+  }
+  for (const comp of state.unprotectedExportedComponents) {
+    if (comp.startsWith('provider:')) {
+      state.binaryHygieneFlags.add(`ANDROID_EXPORTED_CONTENT_PROVIDER:${comp}`)
+    } else if (comp.startsWith('receiver:')) {
+      state.binaryHygieneFlags.add(`ANDROID_EXPORTED_BROADCAST_RECEIVER:${comp}`)
+    } else if (comp.startsWith('service:')) {
+      state.binaryHygieneFlags.add(`ANDROID_EXPORTED_SERVICE:${comp}`)
+    }
+  }
+  if (state.unverifiedHttpLinkHosts.size > 0) {
+    state.binaryHygieneFlags.add(`ANDROID_EXPORTED_ACTIVITY_DEEP_LINK_VALIDATION:${Array.from(state.unverifiedHttpLinkHosts).slice(0, 4).join(', ')}`)
+  }
   const summary = [
     `平台：Android (${ext})`,
     `包名：${state.appIdentifier}`,
@@ -928,9 +1541,14 @@ const parseAndroidArchive = async (file: File): Promise<ParsedAppMetadata> => {
     appLinkHosts: Array.from(state.appLinkHosts),
     unverifiedHttpLinkHosts: Array.from(state.unverifiedHttpLinkHosts),
     foregroundServiceTypes: Array.from(state.foregroundServiceTypes),
+    hasServiceMissingFgsType: state.hasServiceMissingFgsType,
     usesDeprecatedSafetyNet: state.usesDeprecatedSafetyNet,
     locksOrientationOrNonResizable: state.locksOrientationOrNonResizable,
     adTestModeIndicators: Array.from(state.adTestModeIndicators),
+    asiSecurityFindings: Array.from(state.asiSecurityFindings),
+    templateSpamIndicators: Array.from(state.templateSpamIndicators),
+    binaryHygieneFlags: Array.from(state.binaryHygieneFlags),
+    packageSizeBytes: file.size,
     autoSummary: summary,
   }
 }
