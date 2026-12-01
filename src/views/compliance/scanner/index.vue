@@ -70,7 +70,12 @@
                     <a-select-option value="US">美国 (US)</a-select-option>
                     <a-select-option value="EEA">欧盟 (EEA)</a-select-option>
                     <a-select-option value="UK">英国 (UK)</a-select-option>
+                    <a-select-option value="CN">中国大陆 (CN)</a-select-option>
                     <a-select-option value="JP">日本 (JP)</a-select-option>
+                    <a-select-option value="KR">韩国 (KR)</a-select-option>
+                    <a-select-option value="BR">巴西 (BR)</a-select-option>
+                    <a-select-option value="SG">新加坡 (SG)</a-select-option>
+                    <a-select-option value="TH">泰国 (TH)</a-select-option>
                     <a-select-option value="GLOBAL">全球发行</a-select-option>
                   </a-select>
                 </a-form-item>
@@ -83,12 +88,20 @@
                   </a-select>
                 </a-form-item>
 
-                <a-form-item label="开发者官网域名（选填，用来在线查 app-ads.txt）">
+                <a-form-item label="开发者官网域名（选填，用来在线查 app-ads.txt / 深度链接）">
                   <a-input v-model:value="form.developerDomain" placeholder="例如 example.com，不测可留空" />
                 </a-form-item>
 
                 <a-form-item label="隐私政策页面链接（选填，在线探测 HTTPS 与 200 可达性）">
                   <a-input v-model:value="form.privacyPolicyUrl" placeholder="例如 https://example.com/privacy，不测可留空" />
+                </a-form-item>
+
+                <a-form-item label="是否涉及特殊监管行业（选填，可多选）">
+                  <a-select v-model:value="form.verticalCategories" mode="multiple" placeholder="普通应用留空即可">
+                    <a-select-option value="FINANCE_CRYPTO">金融 / 借贷 / 加密钱包 / NFT</a-select-option>
+                    <a-select-option value="HEALTH">医疗健康 / 健身数据</a-select-option>
+                    <a-select-option value="LOOT_BOX">游戏抽卡 / 盲盒概率公示</a-select-option>
+                  </a-select>
                 </a-form-item>
 
                 <div class="simple-checks">
@@ -102,6 +115,24 @@
                   </a-checkbox>
                   <a-checkbox v-model:checked="form.hasMonetization">App 有赚钱（付费 / 内购 / 广告）</a-checkbox>
                   <a-checkbox v-model:checked="form.targetsChildrenUnder13">面向 13 岁以下儿童</a-checkbox>
+                  <a-checkbox v-model:checked="form.checkDeepLinks" v-if="form.developerDomain">
+                    同时探测官网 Universal Links / App Links 配置
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasChinaIcpFiling" v-if="form.targetMarkets.includes('CN')">
+                    已完成中国工信部 App ICP 备案
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.isGameApp" v-if="form.targetMarkets.includes('CN')">
+                    属于游戏类应用（需查游戏版号）
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasChinaGameIsbn" v-if="form.targetMarkets.includes('CN') && form.isGameApp">
+                    已取得国家新闻出版署游戏版号 (ISBN)
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasEaaAccessibilityChecked" v-if="form.targetMarkets.includes('EEA')">
+                    已完成欧盟无障碍法案 (EAA) 自查
+                  </a-checkbox>
+                  <a-checkbox v-model:checked="form.hasRegionalPrivacyCompliance" v-if="hasNonEuRegionalMarket">
+                    已完成目标地区本地隐私披露 (LGPD/APPI/PDPA/PIPA)
+                  </a-checkbox>
                 </div>
 
                 <a-button type="primary" block size="large" class="scan-btn" :loading="scanning" @click="handleScan">
@@ -137,6 +168,9 @@
                     <a-form-item label="AdMob App ID">
                       <a-input v-model:value="form.adMobAppId" />
                     </a-form-item>
+                    <a-form-item label="商店提审文案（选填，检测跨平台违禁词如 iOS 提 Android）">
+                      <a-textarea v-model:value="form.storeDescriptionText" :rows="2" placeholder="粘贴应用标题与简介..." />
+                    </a-form-item>
                     <a-space wrap>
                       <a-checkbox v-model:checked="form.hasPrivacyManifest" v-if="form.platform === 'ios'">PrivacyInfo</a-checkbox>
                       <a-checkbox v-model:checked="hasSiwaEntitlement" v-if="form.platform === 'ios'">Sign in with Apple</a-checkbox>
@@ -158,6 +192,13 @@
             </a-card>
 
             <template v-else>
+              <a-alert
+                v-if="scanDiff"
+                type="info"
+                show-icon
+                style="margin-bottom: 12px"
+                :message="`版本修复对比（${report.appIdentifier}）：较上次扫描已修复 ${scanDiff.fixedCount} 项，新增 ${scanDiff.addedCount} 项，剩余 ${scanDiff.remainingCount} 项`"
+              />
               <a-row :gutter="12" class="stat-row">
                 <a-col :span="6">
                   <a-card :bordered="false">
@@ -190,6 +231,7 @@
                     <a-radio-button value="all">全部 ({{ totalCheckedCount }})</a-radio-button>
                     <a-radio-button value="failed">风险项 ({{ report.findings.length }})</a-radio-button>
                     <a-radio-button value="passed">已通过 ({{ (report.passedChecks || []).length }})</a-radio-button>
+                    <a-radio-button value="skipped">未检测 ({{ (report.skippedChecks || []).length }})</a-radio-button>
                   </a-radio-group>
                 </template>
 
@@ -199,6 +241,7 @@
                     <template #header>
                       <a-space wrap>
                         <a-tag v-if="item.status === 'PASSED'" color="green">已通过</a-tag>
+                        <a-tag v-else-if="item.status === 'SKIPPED'" color="default">未检测（待补充）</a-tag>
                         <a-tag v-else :color="item.severity === 'BLOCKER' ? 'red' : 'orange'">
                           {{ formatSeverity(item.severity) }}
                         </a-tag>
@@ -357,6 +400,43 @@
           <a-table :data-source="unknownList" :columns="unknownColumns" row-key="id" size="small" />
         </a-card>
       </a-tab-pane>
+
+      <!-- Tab 5: 扫描历史与趋势 -->
+      <a-tab-pane key="history" tab="扫描历史">
+        <a-card :bordered="false">
+          <a-table :data-source="historyList" :columns="historyColumns" row-key="id" size="small">
+            <template #bodyCell="{ column, record }">
+              <template v-if="column.key === 'complianceScore'">
+                <a-tag :color="record.complianceScore >= 80 ? 'green' : record.complianceScore >= 50 ? 'orange' : 'red'">
+                  {{ record.complianceScore }} 分
+                </a-tag>
+              </template>
+            </template>
+          </a-table>
+        </a-card>
+      </a-tab-pane>
+
+      <!-- Tab 6: 官方政策变更巡检 -->
+      <a-tab-pane key="policy" tab="政策变更巡检">
+        <a-card :bordered="false">
+          <div style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center">
+            <span style="color: #555; font-size: 13px">每日 04:00 自动定时巡检，支持一键手动抓取并对比 SHA-256 变更</span>
+            <a-button type="primary" :loading="checkingPolicies" @click="handleCheckPolicies">
+              立即巡检全部官方源
+            </a-button>
+          </div>
+          <a-table :data-source="policySources" :columns="policyColumns" row-key="id" size="small">
+            <template #bodyCell="{ column, record }">
+              <template v-if="column.key === 'sourceUrl'">
+                <a :href="record.sourceUrl" target="_blank" rel="noopener noreferrer">{{ record.sourceUrl }}</a>
+              </template>
+              <template v-else-if="column.key === 'lastContentHash'">
+                <code>{{ record.lastContentHash ? record.lastContentHash.slice(0, 12) + '...' : '未初始化' }}</code>
+              </template>
+            </template>
+          </a-table>
+        </a-card>
+      </a-tab-pane>
     </a-tabs>
   </div>
 </template>
@@ -366,15 +446,20 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import {
   getComplianceEngineStatus,
+  getCompliancePolicySources,
   getComplianceRules,
+  getComplianceScanHistory,
   getComplianceSdks,
   getUnknownSdkStats,
   reloadComplianceEngine,
   runComplianceScan,
+  triggerPolicySourcesCheck,
 } from '@/apis/compliance'
 import type {
   EngineStatusVO,
+  PolicySourceItem,
   RuleCatalogItem,
+  ScanHistoryItem,
   ScanReportVO,
   ScanRequestDTO,
   SdkCatalogItem,
@@ -388,25 +473,56 @@ const scanning = ref(false)
 const reloading = ref(false)
 const engineStatus = ref<EngineStatusVO | null>(null)
 const report = ref<ScanReportVO | null>(null)
-const checkFilter = ref<'all' | 'failed' | 'passed'>('all')
+const scanDiff = ref<{ fixedCount: number; addedCount: number; remainingCount: number } | null>(null)
+const checkFilter = ref<'all' | 'failed' | 'passed' | 'skipped'>('all')
 const expandedFindings = ref<string[]>([])
 
 const totalCheckedCount = computed(() => {
   if (!report.value) return 0
-  return report.value.findings.length + (report.value.passedChecks?.length || 0)
+  return (
+    report.value.findings.length +
+    (report.value.passedChecks?.length || 0) +
+    (report.value.skippedChecks?.length || 0)
+  )
 })
 
 const filteredChecks = computed(() => {
   if (!report.value) return []
   const failed = report.value.findings || []
   const passed = report.value.passedChecks || []
+  const skipped = report.value.skippedChecks || []
   if (checkFilter.value === 'failed') return failed
   if (checkFilter.value === 'passed') return passed
-  return [...failed, ...passed]
+  if (checkFilter.value === 'skipped') return skipped
+  return [...failed, ...passed, ...skipped]
 })
 const sdkList = ref<SdkCatalogItem[]>([])
 const ruleList = ref<RuleCatalogItem[]>([])
 const unknownList = ref<UnknownSdkStatItem[]>([])
+const historyList = ref<ScanHistoryItem[]>([])
+const policySources = ref<PolicySourceItem[]>([])
+const checkingPolicies = ref(false)
+
+const historyColumns = [
+  { title: '平台', dataIndex: 'platform', key: 'platform', width: 80 },
+  { title: '应用包名', dataIndex: 'appIdentifier', key: 'appIdentifier' },
+  { title: '版本', dataIndex: 'appVersion', key: 'appVersion', width: 90 },
+  { title: '健康分', dataIndex: 'complianceScore', key: 'complianceScore', width: 90 },
+  { title: '必拒', dataIndex: 'blockerCount', key: 'blockerCount', width: 70 },
+  { title: '警告', dataIndex: 'warningCount', key: 'warningCount', width: 70 },
+  { title: '通过', dataIndex: 'passedRuleCount', key: 'passedRuleCount', width: 70 },
+  { title: 'SDK 数', dataIndex: 'detectedSdkCount', key: 'detectedSdkCount', width: 80 },
+  { title: '扫描时间', dataIndex: 'scannedAt', key: 'scannedAt', width: 170 },
+]
+
+const policyColumns = [
+  { title: '平台', dataIndex: 'platform', key: 'platform', width: 90 },
+  { title: '监控源编码', dataIndex: 'sourceCode', key: 'sourceCode', width: 190 },
+  { title: '官方 URL', dataIndex: 'sourceUrl', key: 'sourceUrl' },
+  { title: '内容 Hash', dataIndex: 'lastContentHash', key: 'lastContentHash', width: 130 },
+  { title: '上次巡检', dataIndex: 'lastCheckedAt', key: 'lastCheckedAt', width: 170 },
+  { title: '最近变更', dataIndex: 'lastChangedAt', key: 'lastChangedAt', width: 170 },
+]
 
 const parsedFileName = ref('')
 const parsedSummary = ref<string[]>([])
@@ -444,7 +560,46 @@ const form = reactive<ScanRequestDTO>({
   hasContentModerationFlow: false,
   iosBuildSdkVersion: '',
   declaredRequiredReasonApis: [],
+  detectedSecretTypes: [],
+  unprotectedExportedComponents: [],
+  debugSigned: false,
+  devEndpoints: [],
+  unaligned16KbSoLibs: [],
+  checkDeepLinks: false,
+  storeDescriptionText: '',
+  verticalCategories: [],
+  registeredUrlSchemes: [],
+  appLinkHosts: [],
+  unverifiedHttpLinkHosts: [],
+  usPrivacySignalConfigured: false,
+  adTestModeIndicators: [],
+  usesStoreKit1: false,
+  hasAssnV2Configured: false,
+  hasGoogleExternalBillingDeclared: false,
+  hasChinaIcpFiling: false,
+  isGameApp: false,
+  hasChinaGameIsbn: false,
+  hasRegionalPrivacyCompliance: false,
+  hasEaaAccessibilityChecked: false,
+  unsignedSdkFrameworks: [],
+  bonjourServices: [],
+  isWebViewWrapper: false,
+  hasDemoAccountReady: true,
+  idfaCollectedAfterAtt: true,
+  foregroundServiceTypes: [],
+  usesDeprecatedSafetyNet: false,
+  locksOrientationOrNonResizable: false,
+  isNewPersonalPlayAccount: false,
+  iosMinimumOsVersion: '',
+  hasAiDataSharingDisclosure: false,
+  requiresLoginWithoutGuestMode: false,
+  iosIconHasAlphaChannel: false,
+  hasProminentDisclosure: false,
 })
+
+const hasNonEuRegionalMarket = computed(() =>
+  form.targetMarkets.some((m) => ['BR', 'JP', 'KR', 'SG', 'TH'].includes(m))
+)
 
 const formatSeverity = (severity: string) => {
   if (severity === 'BLOCKER') return '必拒风险'
@@ -458,6 +613,7 @@ const formatPillar = (pillar: string) => {
     PRIVACY_LAW: '隐私与法规',
     PAYMENT: '支付合规',
     AD_SAFETY: '广告防限流',
+    SECURITY_BINARY: '安全与二进制',
   }
   return map[pillar] || pillar
 }
@@ -472,6 +628,7 @@ const formatCategory = (category: string) => {
     THIRD_PARTY_PAYMENT: '三方支付',
     SOCIAL_LOGIN: '社交登录',
     MMP: '买量归因',
+    AI_PROVIDER: 'AI 大模型',
   }
   return map[category] || category
 }
@@ -555,7 +712,29 @@ const handleFileDrop = async (file: File) => {
     form.backgroundModes = parsed.backgroundModes
     form.querySchemes = parsed.querySchemes
     form.iosBuildSdkVersion = parsed.iosBuildSdkVersion || ''
+    form.iosMinimumOsVersion = parsed.iosMinimumOsVersion || ''
+    form.iosIconHasAlphaChannel = Boolean(parsed.iosIconHasAlphaChannel)
     form.declaredRequiredReasonApis = parsed.declaredRequiredReasonApis || []
+    form.detectedSecretTypes = parsed.detectedSecretTypes || []
+    form.unprotectedExportedComponents = parsed.unprotectedExportedComponents || []
+    form.debugSigned = Boolean(parsed.debugSigned)
+    form.devEndpoints = parsed.devEndpoints || []
+    form.unaligned16KbSoLibs = parsed.unaligned16KbSoLibs || []
+    form.registeredUrlSchemes = parsed.registeredUrlSchemes || []
+    form.appLinkHosts = parsed.appLinkHosts || []
+    form.unverifiedHttpLinkHosts = parsed.unverifiedHttpLinkHosts || []
+    form.unsignedSdkFrameworks = parsed.unsignedSdkFrameworks || []
+    form.bonjourServices = parsed.bonjourServices || []
+    form.foregroundServiceTypes = parsed.foregroundServiceTypes || []
+    form.usesDeprecatedSafetyNet = Boolean(parsed.usesDeprecatedSafetyNet)
+    form.locksOrientationOrNonResizable = Boolean(parsed.locksOrientationOrNonResizable)
+    form.adTestModeIndicators = parsed.adTestModeIndicators || []
+    if (!form.developerDomain && parsed.appLinkHosts && parsed.appLinkHosts.length > 0) {
+      const ownHost = parsed.appLinkHosts.find(
+        (h) => !/(google|facebook|firebase|stripe|onelink|app\.link)/i.test(h)
+      )
+      if (ownHost) form.developerDomain = ownHost
+    }
     form.manifestKeys = parsed.manifestKeys
     hasAttKey.value = Boolean(parsed.manifestKeys.NSUserTrackingUsageDescription)
     hasEncryptionKey.value = Boolean(parsed.manifestKeys.ITSAppUsesNonExemptEncryption)
@@ -649,7 +828,27 @@ const buildPayload = (): ScanRequestDTO => {
     manifestKeys,
     entitlements,
     rawDependencies: deps,
-    skipDomainProbe: !form.developerDomain?.trim(),
+    skipDomainProbe: !form.developerDomain?.trim() && !form.privacyPolicyUrl?.trim(),
+  }
+}
+
+const computeScanDiff = (appId: string, currentCodes: string[]) => {
+  const storageKey = `etd_compliance_last_scan_${appId}`
+  try {
+    const prevRaw = localStorage.getItem(storageKey)
+    const currentSet = new Set(currentCodes)
+    if (prevRaw) {
+      const prevCodes: string[] = JSON.parse(prevRaw)
+      const prevSet = new Set(prevCodes)
+      const fixedCount = prevCodes.filter((c) => !currentSet.has(c)).length
+      const addedCount = currentCodes.filter((c) => !prevSet.has(c)).length
+      scanDiff.value = { fixedCount, addedCount, remainingCount: currentCodes.length }
+    } else {
+      scanDiff.value = null
+    }
+    localStorage.setItem(storageKey, JSON.stringify(currentCodes))
+  } catch {
+    scanDiff.value = null
   }
 }
 
@@ -658,7 +857,9 @@ const handleScan = async () => {
   try {
     const res = await runComplianceScan(buildPayload(), locale.value)
     report.value = res.data
-    expandedFindings.value = (res.data?.findings || []).slice(0, 3).map((item) => item.ruleCode)
+    const failedCodes = (res.data?.findings || []).map((item) => item.ruleCode)
+    computeScanDiff(res.data?.appIdentifier || form.appIdentifier, failedCodes)
+    expandedFindings.value = failedCodes.slice(0, 3)
   } catch (err: any) {
     message.error(err?.message || '扫描请求失败，请确认 etd-business-compliance (8400) 已启动')
   } finally {
@@ -709,6 +910,40 @@ const loadUnknownSdks = async () => {
   }
 }
 
+const loadHistory = async () => {
+  try {
+    const res = await getComplianceScanHistory(undefined, 50)
+    historyList.value = res.data || []
+  } catch {
+    historyList.value = []
+  }
+}
+
+const loadPolicySources = async () => {
+  try {
+    const res = await getCompliancePolicySources()
+    policySources.value = res.data || []
+  } catch {
+    policySources.value = []
+  }
+}
+
+const handleCheckPolicies = async () => {
+  checkingPolicies.value = true
+  try {
+    const res = await triggerPolicySourcesCheck()
+    const items = res.data || []
+    const changed = items.filter((i) => i.changed).length
+    const failed = items.filter((i) => i.errorMessage).length
+    message.success(`巡检完成：共 ${items.length} 个官方源，发现变更 ${changed} 个，异常 ${failed} 个`)
+    await loadPolicySources()
+  } catch (err: any) {
+    message.error(err?.message || '巡检失败')
+  } finally {
+    checkingPolicies.value = false
+  }
+}
+
 const handleReloadEngine = async () => {
   reloading.value = true
   try {
@@ -727,6 +962,8 @@ const handleTabChange = (key: string) => {
   if (key === 'sdks') loadSdks()
   if (key === 'rules') loadRules()
   if (key === 'unknown') loadUnknownSdks()
+  if (key === 'history') loadHistory()
+  if (key === 'policy') loadPolicySources()
 }
 
 const copyText = async (content: string) => {

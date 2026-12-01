@@ -38,6 +38,41 @@ export interface ScanRequestDTO {
   privacyPolicyUrl?: string
   hasUgcOrAiContent?: boolean
   hasContentModerationFlow?: boolean
+  detectedSecretTypes?: string[]
+  unprotectedExportedComponents?: string[]
+  debugSigned?: boolean
+  devEndpoints?: string[]
+  unaligned16KbSoLibs?: string[]
+  checkDeepLinks?: boolean
+  storeDescriptionText?: string
+  verticalCategories?: string[]
+  registeredUrlSchemes?: string[]
+  appLinkHosts?: string[]
+  unverifiedHttpLinkHosts?: string[]
+  usPrivacySignalConfigured?: boolean
+  adTestModeIndicators?: string[]
+  usesStoreKit1?: boolean
+  hasAssnV2Configured?: boolean
+  hasGoogleExternalBillingDeclared?: boolean
+  hasChinaIcpFiling?: boolean
+  isGameApp?: boolean
+  hasChinaGameIsbn?: boolean
+  hasRegionalPrivacyCompliance?: boolean
+  hasEaaAccessibilityChecked?: boolean
+  unsignedSdkFrameworks?: string[]
+  bonjourServices?: string[]
+  isWebViewWrapper?: boolean
+  hasDemoAccountReady?: boolean
+  idfaCollectedAfterAtt?: boolean
+  foregroundServiceTypes?: string[]
+  usesDeprecatedSafetyNet?: boolean
+  locksOrientationOrNonResizable?: boolean
+  isNewPersonalPlayAccount?: boolean
+  iosMinimumOsVersion?: string
+  hasAiDataSharingDisclosure?: boolean
+  requiresLoginWithoutGuestMode?: boolean
+  iosIconHasAlphaChannel?: boolean
+  hasProminentDisclosure?: boolean
 }
 
 export interface DetectedSdkVO {
@@ -57,7 +92,7 @@ export interface ComplianceFindingVO {
   seoSlug?: string
   pillar: string
   severity: 'BLOCKER' | 'WARNING' | 'INFO'
-  status?: 'FAILED' | 'PASSED'
+  status?: 'FAILED' | 'PASSED' | 'SKIPPED'
   guidelineRef?: string
   officialDocUrl?: string
   title: string
@@ -82,6 +117,10 @@ export interface AppAdsTxtProbeVO {
   privacyPolicyReachable?: boolean
   privacyPolicyHttpStatus?: number
   privacyPolicyError?: string
+  deepLinkWellKnownUrl?: string
+  deepLinkReachable?: boolean
+  deepLinkAppIdMatched?: boolean
+  deepLinkError?: string
 }
 
 export interface ArtifactsBundleVO {
@@ -102,10 +141,12 @@ export interface ScanReportVO {
   warningCount: number
   infoCount: number
   passedRuleCount: number
+  skippedRuleCount?: number
   detectedSdks: DetectedSdkVO[]
   unknownDependencies: string[]
   findings: ComplianceFindingVO[]
   passedChecks?: ComplianceFindingVO[]
+  skippedChecks?: ComplianceFindingVO[]
   domainProbe?: AppAdsTxtProbeVO
   artifacts: ArtifactsBundleVO
 }
@@ -153,4 +194,42 @@ export interface UnknownSdkStatItem {
   rawIdentifier: string
   hitCount: number
   lastSeenAt: string
+}
+
+export interface ScanHistoryItem {
+  id: string | number
+  platform: string
+  appIdentifier: string
+  appVersion?: string
+  releaseVersion: string
+  blockerCount: number
+  warningCount: number
+  infoCount: number
+  passedRuleCount: number
+  detectedSdkCount: number
+  complianceScore: number
+  scannedAt: string
+}
+
+export interface PolicySourceItem {
+  id: string | number
+  sourceCode: string
+  platform: string
+  sourceType: string
+  sourceUrl: string
+  lastContentHash?: string
+  lastCheckedAt?: string
+  lastChangedAt?: string
+}
+
+export interface PolicySourceCheckResultItem {
+  sourceCode: string
+  platform: string
+  sourceUrl: string
+  httpStatus: number
+  changed: boolean
+  baselineInitialized: boolean
+  currentHash?: string
+  checkedAt: string
+  errorMessage?: string
 }

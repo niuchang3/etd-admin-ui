@@ -3,7 +3,10 @@ import type { ResultModel } from '@/apis/types'
 import type {
   AppAdsTxtProbeVO,
   EngineStatusVO,
+  PolicySourceCheckResultItem,
+  PolicySourceItem,
   RuleCatalogItem,
+  ScanHistoryItem,
   ScanReportVO,
   ScanRequestDTO,
   SdkCatalogItem,
@@ -56,5 +59,24 @@ export const getUnknownSdkStats = async (limit = 50) => {
   return await request.get<ResultModel<UnknownSdkStatItem[]>>({
     url: `${COMPLIANCE_API}/unknown-sdks`,
     params: { limit },
+  })
+}
+
+export const getComplianceScanHistory = async (appIdentifier?: string, limit = 50) => {
+  return await request.get<ResultModel<ScanHistoryItem[]>>({
+    url: `${COMPLIANCE_API}/scans/history`,
+    params: { appIdentifier: appIdentifier || undefined, limit },
+  })
+}
+
+export const getCompliancePolicySources = async () => {
+  return await request.get<ResultModel<PolicySourceItem[]>>({
+    url: `${COMPLIANCE_API}/policy-sources`,
+  })
+}
+
+export const triggerPolicySourcesCheck = async () => {
+  return await request.post<ResultModel<PolicySourceCheckResultItem[]>>({
+    url: `${COMPLIANCE_API}/policy-sources/check`,
   })
 }
